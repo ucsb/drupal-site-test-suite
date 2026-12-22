@@ -31,7 +31,7 @@ List commands and confirm the linting lane exists rather than assuming a fixed c
 <DRUSH> list --format=json     # parse for command names starting with "utest:"
 ```
 
-For the **linting audit** you want `utest:lint`. Note what's present; the surface varies by site and version. Known lanes you may see: `utest:lint` (the one you want), `utest:phpunit`, `utest:check-config`, `utest:all`, `utest:report-render`, plus the per-lane a11y commands (`utest:alfa`, `utest:axe`, `utest:axe-watcher`, `utest:pa11y`, `utest:reflow`, `utest:meta-viewport`: those belong to the accessibility suite, not this one). If `utest:lint` is absent, fall back to the folder adapter.
+For the **linting audit** you want `utest:lint`. Note what's present; the surface varies by site and version. Known lanes you may see: `utest:lint` (the one you want), `utest:phpunit`, `utest:playwright` (custom-code browser specs), `utest:check-config`, `utest:all`, `utest:report-render`, plus the per-lane a11y commands (`utest:alfa`, `utest:axe`, `utest:axe-watcher`, `utest:pa11y`, `utest:reflow`, `utest:meta-viewport`: those belong to the accessibility suite, not this one). If `utest:lint` is absent, fall back to the folder adapter.
 
 Optional but recommended preflight (surfaces missing Node/deps before a long run):
 

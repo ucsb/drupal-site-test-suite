@@ -14,6 +14,112 @@ Workflow:
 
 *Nothing yet. Changes accumulate here until the next release.*
 
+## 1.4.0
+
+From this release on, the version number matches the upstream test suite
+this repo is synced from. 1.4.0 brings in the upstream 1.3.0 and 1.4.0
+changes, so there is no separate 1.3.0 here.
+
+### Added
+
+- `drush utest:playwright` (`utplaywright`): a Functional / Regression lane
+  that runs the Playwright specs custom modules, themes, and profiles ship
+  under `tests/playwright`. It runs only the extensions enabled on the site,
+  reads site settings a spec declares in `tests/playwright/env.yml`, lists
+  every spec run per extension with the reason for any skip, and reports a
+  failed spec as `serious`. It honors `--modules` / `--themes` /
+  `--profiles` and `UTEST_CUSTOM_*`, and is part of `utest:all` and the CI
+  examples.
+- The lint lane lints TypeScript (`.ts`) in custom code, including browser
+  specs, and its JSON report now includes editorconfig, Twig, YAML, CSS, and
+  stylelint findings.
+- New `utest:check-config` checks: browser specs found under custom code,
+  sitemap size (suggests a background run at 100+ URLs), and whether Node
+  trusts the site's HTTPS certificate, with a fix hint for Lando, DDEV, WSL,
+  or the host.
+- `accessibility/meta/alfa-rule-metadata.spec.ts` checks that
+  `rule-titles.json` lists exactly the rules Alfa ships and that only WCAG
+  criteria decide which rules a profile runs.
+- `tests/.lando.example.yml`: a Lando configuration that installs everything
+  the suite needs inside the app container.
+- `tests/.node-version` (pins Node 24), `tests/tsconfig.specs.json`, and the
+  `web/tsconfig.json` editor pointer for browser specs.
+- Findings schema: `test` value `browser`; optional `summary` fields
+  `extensions_scanned`, `extensions`, `extensions_with_specs`,
+  `extensions_not_enabled`, `note`, and `specs[]`. `schema_version` stays
+  `1.0`; every change is additive.
+
+### Changed
+
+- The CI examples scan with the `custom` profile and
+  `A11Y_CUSTOM_TAGS=wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice`: WCAG 2.0
+  and 2.1 Levels A and AA plus best-practice rules. AAA and WCAG 2.2 are no
+  longer tested in CI. Local runs still default to `comprehensive`.
+- Node 22.22.2+ on Node 22, or 24.15+, is required (stylelint 18's minimum);
+  Node 24 LTS is recommended. `package.json` declares it under `engines` and
+  `utest:check-config` checks it. The CI examples run Node 24 and stop early
+  on an older Node.
+- ESLint 10 with a flat config, `code-quality/linting/eslint.config.js`. It
+  keeps the ESLint 8 recommended rules, so the lane reports the same issues,
+  except that `max-nested-callbacks` now counts nesting correctly.
+- Tool upgrades: Playwright 1.65, axe-core and `@axe-core/playwright` 4.14,
+  `@axe-core/watcher` 4.7, Siteimprove Alfa 0.84 with `alfa-rules` 0.121
+  (SIA-R3 and SIA-R83 removed), pa11y-ci 5, stylelint 18 with
+  `stylelint-config-standard-scss` 18, cspell 10, markdownlint-cli2 0.24
+  (new rules MD059 and MD060 can report new findings), htmlhint 1.9.2,
+  editorconfig-checker 6, TypeScript 5.9, and npm overrides for deprecated
+  transitive packages.
+- `utest:js-install` reinstalls with `npm ci` when installed packages differ
+  from `package-lock.json`, not only when one is missing. `utest:browsers`
+  reinstalls when Playwright needs a newer browser build.
+- `utest:pa11y` streams pa11y-ci errors as they happen and prints a progress
+  heartbeat during long crawls.
+- Lane output shows report web URLs and repo-relative paths instead of local
+  filesystem paths.
+- stylelint checks class names (`selector-class-pattern`: kebab-case, BEM, or
+  Drupal machine names). PHPStan ignores a false `attribute.nonRepeatable`
+  error on the drush commands under PHP 8.6. gitleaks skips minified
+  `js/build` output in custom code.
+- The CI examples use `actions/checkout@v7`, `setup-node@v7`, `cache@v6`,
+  `upload-artifact@v7`, `download-artifact@v8`, `github-script@v9`, pin PHP
+  8.3 in Composer jobs, and pin `push-to-pantheon` 0.9.7 to its commit SHA.
+- `ci-profile-parity.spec.ts` reads the CI config named by
+  `UTEST_CI_WORKFLOW` (default `.github/workflows/pr-tests.yml`) and skips
+  the workflow checks when that file does not exist, so it no longer fails on
+  sites that use GitLab, CircleCI, or no CI.
+
+### Fixed
+
+- Lanes and the unified report no longer read findings left by an earlier
+  run: a findings file older than the current run or lane counts as
+  incomplete. A Playwright runner or global-setup error marks the browser
+  lane incomplete.
+- The Alfa lane follows the profile's rule tags. Alfa ignored them and ran
+  every rule, so every profile reported AAA and WCAG 2.2 findings.
+- The pa11y lane reads the sitemap through cURL, so it no longer stops as
+  incomplete on a local HTTPS site with a development CA.
+- The lint lane skips compiled CSS (a `.css` with a `.css.map`; its `.scss`
+  source is linted instead), `build/` and `dist/` folders, and Playwright
+  output. The EditorConfig lane skips the same vendored and compiled files.
+- The drush commands release cURL handles with `unset()` instead of the
+  deprecated `curl_close()` (PHP 8.5).
+- `generate-rule-titles.mjs` parses `<title>` tags with attributes and no
+  longer overwrites `rule-titles.json` with an empty map.
+
+### Removed
+
+- `tests/code-quality/linting/.eslintrc.json` and `.eslintignore`, replaced
+  by `eslint.config.js`. Delete them when you update a copied suite.
+
+### Documentation
+
+- README: browser specs lane, "Running inside Lando", "Suite self-checks",
+  "Local HTTPS certificates" (trusting a local CA instead of disabling TLS
+  verification), the files the lint lanes skip, and an update note for
+  copied suites.
+- Not brought over from upstream: its dependency advisory and drift lane
+  (`utest:deps` and the scripts under `.github/scripts/`).
+
 ## 1.2.0
 
 ### Added

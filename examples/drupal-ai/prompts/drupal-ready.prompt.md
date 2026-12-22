@@ -18,7 +18,7 @@ A near-empty result because tools were skipped is **not** a pass; surface covera
 - **Code-quality** → invoke **drupal-code-quality-audit**.
 - **Accessibility** → invoke **drupal-accessibility-audit** (if `BASE_URL` is reachable).
 - **Tests** → exercise the custom code's PHPUnit tests. **Linting never runs PHPUnit** (separate lane), so this is its own gate item:
-  - **Suite present** → `drush utest:phpunit` (or `node tests/phpunit/run.js`), the project's Unit + Kernel lane, same as CI.
+  - **Suite present** → `drush utest:phpunit` (or `node tests/phpunit/run.js`), the project's Unit + Kernel lane, same as CI. If the target ships browser specs under `tests/playwright`, also run `drush utest:playwright --modules=<module>` (or `--themes=`); a failed spec is serious and blocks, like CI.
   - **No suite (folder mode)** → the suite runner won't run them for you, but the tests may still exist. If the target has test classes (`<module>/tests/src/{Unit,Kernel}`), run them **directly**: copy `web/core/phpunit.xml.dist` → `phpunit.xml`, set `SIMPLETEST_DB` (e.g. `sqlite://localhost/sites/default/files/.ht.sqlite`), then `vendor/bin/phpunit -c web/core <target>/tests`: Unit always; Kernel needs the `pdo_sqlite` extension. See **drupal-phpunit-tests** for the layout and run config.
   - Scope to the chosen target. **Report-only + fail-soft**: a genuine test *failure* is a blocker (step 4); an *infra* skip (missing dev deps / `pdo_sqlite`) is not; but **record when tests existed yet couldn't run**, since a skipped lane is not a pass.
 

@@ -38,7 +38,7 @@ For each engine, probe in order: `vendor/bin/` → `node_modules/.bin/` → glob
 
 ## Step 3: Resolve configs (site's own first, sane Drupal defaults otherwise)
 
-- Use the project's configs if present (`phpcs.xml(.dist)`, `phpstan.neon`, `.eslintrc*`, `.stylelintrc*`, etc.) at the repo root or a `tests/`/`config` dir.
+- Use the project's configs if present (`phpcs.xml(.dist)`, `phpstan.neon`, `eslint.config.js` / `.eslintrc*`, `.stylelintrc*`, etc.) at the repo root or a `tests/`/`config` dir.
 - Otherwise fall back to **Drupal + DrupalPractice** for phpcs (requires `drupal/coder`), and each tool's recommended Drupal preset. Don't invent stricter-than-default configs; that manufactures noise. If a tool has no usable config and no sane default, skip it (recorded) rather than guessing.
 
 ## Step 4: Run each available tool over the custom scope (machine-readable output)
