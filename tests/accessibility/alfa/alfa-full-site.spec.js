@@ -1,18 +1,26 @@
 import { test, expect } from "@playwright/test";
-import { Audit, Rules, Logging } from "@siteimprove/alfa-test-utils";
+import { Audit } from "@siteimprove/alfa-test-utils";
 import { Playwright } from "@siteimprove/alfa-playwright";
-import { writeFileSync, mkdirSync, existsSync } from "fs";
-import { join, resolve, dirname } from "path";
+import { writeFileSync, mkdirSync } from "fs";
+import { join, relative, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { getRuleInfo, getSeverityColor, getCategoryIcon } from "./dynamic-rule-extractor.js";
+import { getRuleInfo, getCategoryIcon } from "./dynamic-rule-extractor.js";
 import { getAccessibilityConfig, getProfileInfo } from "../config/a11y-profiles.js";
 import { fetchSitemapUrls } from "../utils/sitemap.js";
 import { writeAlfaFindings } from "../utils/findings-emitter.js";
+import { buildAlfaExclude } from "./rule-filter.js";
 
 // Resolve project root (three levels up from tests/accessibility/alfa/)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PROJECT_ROOT = resolve(__dirname, '..', '..', '..');
+
+// Console output only: repo-relative form of a path so logs stay portable
+// and free of local machine prefixes. The tests keep absolute paths.
+const relPath = (p) => {
+  const rel = relative(PROJECT_ROOT, p);
+  return rel.startsWith("..") ? p : `/${rel}`;
+};
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:8888";
 const SITEMAP_URL = process.env.SITEMAP_URL || `${BASE}/sitemap.xml`;
@@ -21,6 +29,12 @@ const OUTPUT_DIR = process.env.ALFA_OUTPUT_DIR || join(PROJECT_ROOT, "web/sites/
 
 // Get Alfa-specific configuration
 const alfaConfig = getAccessibilityConfig('alfa');
+// Alfa has no best-practice tag, so the shared tags decide whether rules with
+// no WCAG criterion run.
+const alfaExclude = buildAlfaExclude(
+  alfaConfig.tags,
+  getAccessibilityConfig('shared').tags.includes('best-practice')
+);
 
 // Severities that FAIL the run. Reporting is decoupled (every severity is
 // reported); only these gate the build. Default critical/serious; override
@@ -33,14 +47,14 @@ console.log(`DEBUG: Environment variables:`);
 console.log(`   BASE_URL: ${BASE}`);
 console.log(`   SITEMAP_URL: ${SITEMAP_URL}`);
 console.log(`   ALFA_MAX_PAGES: ${MAX_PAGES}`);
-console.log(`   ALFA_OUTPUT_DIR: ${OUTPUT_DIR}`);
+console.log(`   ALFA_OUTPUT_DIR: ${relPath(OUTPUT_DIR)}`);
 console.log(`   A11Y_PROFILE: ${process.env.A11Y_PROFILE || 'undefined'}`);
 console.log(`DEBUG: Rule tags: ${alfaConfig.tags.join(', ')}`);
 
 // Ensure output directory exists (Drush should have created it, but double-check)
 try {
   mkdirSync(OUTPUT_DIR, { recursive: true });
-  console.log(`✅ DEBUG: Output directory created/verified: ${OUTPUT_DIR}`);
+  console.log(`✅ DEBUG: Output directory created/verified: ${relPath(OUTPUT_DIR)}`);
 } catch (e) {
   console.log(`❌ DEBUG: Error creating output directory: ${e.message}`);
 }
@@ -52,10 +66,10 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
   test("Full site accessibility audit", async ({ page }) => {
     // Get profile information at runtime when environment variables are available
     const profileInfo = getProfileInfo();
-    
+
     console.log(`DEBUG: Profile resolved at runtime: ${profileInfo.name}`);
     console.log(`DEBUG: Profile description: ${profileInfo.description}`);
-    
+
     // Initialize test summary
     const testSummary = {
       totalPages: 0,
@@ -64,22 +78,22 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
       totalIssues: 0,
       startTime: new Date().toISOString()
     };
-    
+
     const allResults = [];
-    
+
     console.log(`Fetching sitemap from: ${SITEMAP_URL}`);
     const sitemapUrls = await fetchSitemapUrls(SITEMAP_URL, { baseUrl: BASE, maxPages: MAX_PAGES });
     testSummary.totalPages = sitemapUrls.length;
-    
+
     console.log(`\nStarting Alfa audit of ${sitemapUrls.length} pages...`);
-    
+
     // Test each URL
     for (let i = 0; i < sitemapUrls.length; i++) {
       const url = sitemapUrls[i];
       const urlPath = new URL(url).pathname;
-      
+
       console.log(`\n[${i + 1}/${sitemapUrls.length}] Testing: ${urlPath}`);
-      
+
       const pageResult = {
         url: url,
         path: urlPath,
@@ -94,19 +108,19 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
         // Navigate to the page with extended timeout and better wait strategy
         console.log(`   Navigating to: ${url}`);
         try {
-          await page.goto(url, { 
-            waitUntil: "domcontentloaded", 
+          await page.goto(url, {
+            waitUntil: "domcontentloaded",
             timeout: 90000 // Use 90 seconds to match global config
           });
-          
+
           // Wait for network activity to settle for better page stability
           await page.waitForLoadState('networkidle', { timeout: 30000 });
         } catch (timeoutError) {
           console.log(`   ⚠️  Initial navigation timeout, attempting fallback strategy...`);
           // Fallback: try with just domcontentloaded
-          await page.goto(url, { 
-            waitUntil: "domcontentloaded", 
-            timeout: 60000 
+          await page.goto(url, {
+            waitUntil: "domcontentloaded",
+            timeout: 60000
           });
         }
 
@@ -117,10 +131,11 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
         // Use configured rule set based on selected profile
         console.log(`   Running ${profileInfo.name}: ${profileInfo.description}`);
 
-        // Run Alfa audit with configured rule set
+        // Run Alfa audit with the profile's rules. Alfa filters rules by
+        // predicate, not tag; see rule-filter.js.
         const results = await Audit.run(alfaPage, {
           rules: {
-            tags: alfaConfig.tags
+            exclude: alfaExclude
           },
           ...alfaConfig.options
         });
@@ -153,17 +168,17 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
         // Gate severities (fail-on). Reporting is decoupled and covers all.
         const configuredSeverities = new Set(GATE_SEVERITIES);
         console.log(`   Filtering by severity levels: ${Array.from(configuredSeverities).join(', ')}`);
-        
+
         // Filter failures by severity and collect all issues for reporting
         const allIssues = [];
         const filteredFailures = [];
-        
+
         for (const failure of allFailures) {
           // Extract rule URL from the failure array structure [ruleUrl, stats]
           const ruleUrl = Array.isArray(failure) ? failure[0] : failure.rule;
           const stats = Array.isArray(failure) ? failure[1] : failure;
           const ruleInfo = await getRuleInfo(ruleUrl);
-          
+
           const issue = {
             rule: ruleUrl,
             failed: stats.failed,
@@ -173,10 +188,10 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
             ruleInfo: ruleInfo,
             targets: targetsByRule.get(ruleUrl) || []
           };
-          
+
           // Add to all issues for comprehensive reporting
           allIssues.push(issue);
-          
+
           // Add to filtered failures only if severity matches configured levels
           if (configuredSeverities.has(ruleInfo.severity)) {
             filteredFailures.push(failure);
@@ -186,7 +201,7 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
         // Store all issues for comprehensive reporting
         pageResult.issues = allIssues;
         pageResult.filteredIssues = allIssues.filter(issue => configuredSeverities.has(issue.severity));
-        
+
         // Determine pass/fail based on FILTERED failures only
         pageResult.passed = filteredFailures.length === 0;
         pageResult.issueCount = allIssues.length; // Total issues for reporting
@@ -194,14 +209,14 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
 
         // Update summary based on filtered results
         if (pageResult.passed) {
-          testSummary.passedPages++;
+          testSummary.passedPages += 1;
           if (allIssues.length > 0) {
             console.log(`   ✅ PASS - ${allIssues.length} total issue(s) found, but none match severity filter (${Array.from(configuredSeverities).join(', ')})`);
           } else {
             console.log(`   ✅ PASS - No accessibility issues found`);
           }
         } else {
-          testSummary.failedPages++;
+          testSummary.failedPages += 1;
           testSummary.totalIssues += filteredFailures.length;
           console.log(`   ❌ FAIL - ${filteredFailures.length} filtered issue(s) found (${allIssues.length} total issues)`);
         }
@@ -217,7 +232,7 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
             const categoryIcon = getCategoryIcon(ruleInfo.category);
             const isFiltered = configuredSeverities.has(ruleInfo.severity);
             const statusIcon = isFiltered ? '' : '⚠️';
-            
+
             console.log(`     ${statusIcon} ${categoryIcon} ${ruleInfo.id || ruleUrl}: ${ruleInfo.title}`);
             console.log(`        Severity: ${ruleInfo.severity.toUpperCase()}, Failures: ${failureStats.failed} ${isFiltered ? '(CAUSES FAILURE)' : '(FILTERED OUT)'}`);
             console.log(`        Fix: ${ruleInfo.fixRecommendations[0] || 'See detailed report for recommendations'}`);
@@ -227,18 +242,18 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
       } catch (error) {
         pageResult.error = error.message;
         pageResult.passed = false;
-        testSummary.failedPages++;
+        testSummary.failedPages += 1;
         console.log(`   ❌ ERROR - ${error.message}`);
       }
-      
+
       // Store results
       allResults.push(pageResult);
     }
-    
+
     // Generate comprehensive report
     testSummary.endTime = new Date().toISOString();
     testSummary.duration = new Date(testSummary.endTime).getTime() - new Date(testSummary.startTime).getTime();
-    
+
     const report = {
       summary: testSummary,
       results: allResults,
@@ -249,7 +264,7 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
 
     // Write JSON report
     const jsonReportPath = join(OUTPUT_DIR, "alfa-full-site-report.json");
-    console.log(`DEBUG: Attempting to write JSON report to: ${jsonReportPath}`);
+    console.log(`DEBUG: Attempting to write JSON report to: ${relPath(jsonReportPath)}`);
     try {
       writeFileSync(jsonReportPath, JSON.stringify(report, null, 2));
       console.log(`✅ DEBUG: JSON report written successfully`);
@@ -262,7 +277,7 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
     const htmlReportPath = join(OUTPUT_DIR, "alfa-full-report.html");
     try {
       const findingsPath = writeAlfaFindings(report, profileInfo, alfaConfig, OUTPUT_DIR, "alfa-full");
-      console.log(`✅ findings + HTML report written: ${findingsPath}`);
+      console.log(`✅ findings + HTML report written: ${relPath(findingsPath)}`);
     } catch (error) {
       console.log(`❌ Error writing findings/HTML report: ${error.message}`);
     }
@@ -272,8 +287,8 @@ test.describe("Siteimprove Alfa - Full Site Audit", () => {
     console.log(`   Passed: ${testSummary.passedPages}`);
     console.log(`   Failed: ${testSummary.failedPages}`);
     console.log(`   Total Issues: ${testSummary.totalIssues}`);
-    console.log(`   Reports: ${jsonReportPath}, ${htmlReportPath}`);
-    
+    console.log(`   Reports: ${relPath(jsonReportPath)}, ${relPath(htmlReportPath)}`);
+
     // Assert overall test result - fail only if pages had issues matching configured severity levels
     const filteredFailures = allResults.filter(result => !result.passed && !result.error);
     const erroredPages = allResults.filter(result => result.error);

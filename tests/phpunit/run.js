@@ -10,7 +10,7 @@
  *   node tests/phpunit/run.js [reportDir] --modules=my_custom_module --themes=my_theme --profiles=my_profile
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "fs";
-import { dirname, join, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { execFileSync } from "child_process";
 import fg from "fast-glob";
 import { writePhpunitFindings } from "../accessibility/utils/findings-emitter.js";
@@ -44,7 +44,8 @@ function parseArgs(argv) {
       continue;
     }
     if (arg.startsWith("--") && optionTypes[arg.slice(2)]) {
-      scope[optionTypes[arg.slice(2)]].push(argv[++i] || "");
+      i += 1;
+      scope[optionTypes[arg.slice(2)]].push(argv[i] || "");
       continue;
     }
     if (!arg.startsWith("--")) {
@@ -75,7 +76,8 @@ mkdirSync(reportDir, { recursive: true });
 
 const finish = (xml) => {
   const out = writePhpunitFindings(xml || "", {}, reportDir);
-  console.log(`Wrote ${out}`);
+  const rel = relative(root, out);
+  console.log(`Wrote ${rel.startsWith("..") ? out : `/${rel}`}`);
   process.exit(0);
 };
 

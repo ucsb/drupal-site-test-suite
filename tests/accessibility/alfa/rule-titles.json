@@ -1,7 +1,6 @@
 {
   "SIA-R1": "Documents have a <title> element",
   "SIA-R2": "Images have an accessible name",
-  "SIA-R3": "id attributes have a unique value (DEPRECATED)",
   "SIA-R4": "<html> document elements have a lang attribute",
   "SIA-R5": "<html> document elements have a valid lang attribute",
   "SIA-R7": "lang attributes within the <body> element have a valid value",
@@ -74,7 +73,6 @@
   "SIA-R79": "Preformatted text represents either code or a figure",
   "SIA-R80": "Paragraphs of text do not have line heights defined in absolute units",
   "SIA-R81": "Links with identical accessible names and context serve equivalent purpose",
-  "SIA-R83": "Text nodes are not clipped when text is resized (DEPRECATED)",
   "SIA-R84": "Scrollable elements are keyboard accessible",
   "SIA-R85": "Paragraphs of text are not all italics",
   "SIA-R86": "Elements that are marked as decorative are not exposed to assistive technologies",

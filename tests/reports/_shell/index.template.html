@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-  
+
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Accessibility, Security, and Code Quality Report</title>
   <style>
@@ -8,7 +8,7 @@
     *, *::before, *::after { box-sizing: border-box; }
     :root {
       /* Brand tokens: re-skin the whole report by editing these four values.
-         Defaults are navy + gold; every other color re-derives from them. */
+          Defaults are navy + gold; every other color re-derives from them. */
       --brand-primary:     #003660;  /* masthead + links + primary accents */
       --brand-primary-ink: #ffffff;  /* text/marks sitting on the primary  */
       --brand-accent:      #febc11;  /* gold highlight rule + section marks */
@@ -52,7 +52,7 @@
     }
 
     /* Automatic dark mode — follows the viewer's system setting. Only the
-       tokens flip; every component reads them, so nothing else changes. */
+        tokens flip; every component reads them, so nothing else changes. */
     @media (prefers-color-scheme: dark) {
       :root {
         --color-bg: #0e1922;
@@ -94,7 +94,7 @@
     }
     a { color: var(--color-accent); }
     /* File paths and URLs are long, space-free strings; let them wrap so they
-       never force horizontal scroll at narrow widths (WCAG 1.4.10 Reflow). */
+        never force horizontal scroll at narrow widths (WCAG 1.4.10 Reflow). */
     code { overflow-wrap: anywhere; }
     a:focus-visible, button:focus-visible, summary:focus-visible {
       outline: 3px solid var(--color-accent);
@@ -108,7 +108,7 @@
     .skip-link:focus { left: 8px; top: 8px; }
 
     /* Layout shell - a centered white card on the gray page background,
-       mirroring the lint report's .container so the two reports match. */
+        mirroring the lint report's .container so the two reports match. */
     .page {
       max-width: var(--max-width);
       margin: 0 auto;
@@ -404,7 +404,7 @@
     }
 
     /* About - flat section, no card treatment. Subsections separated by
-       spacing + heading hierarchy rather than a nested box. */
+        spacing + heading hierarchy rather than a nested box. */
     .about-card {
       font-size: 0.9375rem; color: var(--color-text); line-height: 1.6;
       background: var(--color-surface); border: 1px solid var(--color-border);
@@ -520,9 +520,9 @@
     }
 
     /* ===================================================================
-       Website chrome + polish. Brand-agnostic layout; recolor via the
-       BRAND TOKENS block at the top of :root.
-       =================================================================== */
+        Website chrome + polish. Brand-agnostic layout; recolor via the
+        BRAND TOKENS block at the top of :root.
+        =================================================================== */
 
     /* Full-bleed navy masthead */
     .site-masthead {
@@ -772,7 +772,9 @@
         "pa11y":            { name: "pa11y" },
         "reflow":           { name: "Reflow (WCAG 2.1 SC 1.4.10)" },
         "meta-viewport":    { name: "Meta-viewport (WCAG 2.0 SC 1.4.4)" },
-        "lint":             { name: "Code quality (lint)" }
+        "lint":             { name: "Code quality (lint)" },
+        "phpunit":          { name: "Functional / Regression (PHPUnit)" },
+        "browser":          { name: "Browser behavior (Playwright)" }
       };
 
       // Tool messages (e.g. Alfa rule descriptions) sometimes embed
@@ -921,7 +923,8 @@
         data.tests.forEach(function (t) {
           var s = t.summary || {};
           if (s.pages_tested) totalPages = Math.max(totalPages, s.pages_tested);
-          if (s.files_scanned) totalFiles += s.files_scanned;
+          // Browser specs are not files; keep them out of the file total.
+          if (s.files_scanned && t.test !== "browser") totalFiles += s.files_scanned;
           testCount++;
         });
         var scope = [];
@@ -1044,9 +1047,20 @@
       if (pages && pages.pages_tested) {
         rdRows.push('<div><dt>Pages tested</dt><dd>' + escapeHtml(String(pages.pages_tested)) + '</dd></div>');
       }
-      var files = (data.tests.find(function (t) { return t.summary && t.summary.files_scanned; }) || {}).summary;
+      var files = (data.tests.find(function (t) { return t.test === "lint" && t.summary && t.summary.files_scanned; })
+        || data.tests.find(function (t) { return t.test !== "browser" && t.summary && t.summary.files_scanned; }) || {}).summary;
       if (files && files.files_scanned) {
         rdRows.push('<div><dt>Files scanned</dt><dd>' + escapeHtml(Number(files.files_scanned).toLocaleString("en-US")) + '</dd></div>');
+      }
+      // The browser lane records every custom extension it scanned, so the
+      // report shows the whole site was covered, not only the parts with specs.
+      var scan = (data.tests.find(function (t) { return t.summary && typeof t.summary.extensions_scanned === "number"; }) || {}).summary;
+      if (scan) {
+        var withSpecs = Object.keys(scan.extensions_with_specs || {}).sort();
+        var notEnabled = scan.extensions_not_enabled || [];
+        var detail = withSpecs.length ? " (" + withSpecs.length + " ship browser specs: " + withSpecs.join(", ") + ")" : " (none ship browser specs)";
+        if (notEnabled.length) { detail += " \u2014 not enabled on this site, specs skipped: " + notEnabled.join(", "); }
+        rdRows.push('<div><dt>Custom extensions scanned</dt><dd>' + escapeHtml(String(scan.extensions_scanned) + detail) + '</dd></div>');
       }
       rdEl.innerHTML = rdRows.join("") || '<div><dd>\u2014</dd></div>';
 

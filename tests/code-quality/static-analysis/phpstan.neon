@@ -49,3 +49,9 @@ parameters:
     # Drupal-canonical pattern; entity hooks and procedural .module files
     # legitimately use new static() through dependency injection.
     - "#^Unsafe usage of new static#"
+    # PHPStan 1.12 (pinned by drupal/core-dev ^10) misreads Drush's
+    # attribute flags on PHP 8.6 and reports the repeatable #[CLI\Option] /
+    # #[CLI\Usage] attributes as non-repeatable. PHP 8.3 and 8.4 don't.
+    - identifier: attribute.nonRepeatable
+      message: "#^Attribute class Drush\\\\Attributes\\\\\\w+ is not repeatable#"
+      path: %currentWorkingDirectory%/drush/Commands/*

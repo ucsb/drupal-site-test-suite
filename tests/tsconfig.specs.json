@@ -1,0 +1,16 @@
+{
+  "//": "Editor settings for browser specs shipped by custom modules, themes, and profiles. web/tsconfig.json extends this, since an editor only applies a tsconfig that is an ancestor of the file. The name is deliberate: Playwright auto-reads only tsconfig.json, so this never reaches the workspace.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "typeRoots": ["./node_modules/@types"],
+    "types": ["node"],
+    "paths": { "@playwright/test": ["./node_modules/@playwright/test"] }
+  }
+}

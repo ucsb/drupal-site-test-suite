@@ -21,20 +21,25 @@ configuration system in this directory.
 
 | Profile | Rule tags | Use |
 | --- | --- | --- |
-| `comprehensive` (default) | WCAG 2.0 and 2.1 A / AA / AAA, WCAG 2.2 A / AA, `best-practice` | Full visibility; the CI default |
+| `comprehensive` (default) | WCAG 2.0 and 2.1 A / AA / AAA, WCAG 2.2 A / AA, `best-practice` | Full visibility |
 | `standard` | WCAG 2.0 and 2.1 A / AA | Conformance-focused runs |
 | `strict` | WCAG 2.0 and 2.1 A only | Minimum baseline |
-| `custom` | From `A11Y_CUSTOM_TAGS` | Special cases |
+| `custom` | From `A11Y_CUSTOM_TAGS` | CI, with WCAG 2.0 and 2.1 A / AA and `best-practice` |
 
 Every profile reports all four severity levels (critical, serious, moderate,
 minor). Gating on critical/serious happens in the lanes and CI, not here.
+
+Alfa has no tag option, so `alfa/rule-filter.js` turns the tags into a rule
+filter: a rule runs when one of its WCAG criteria matches a tagged version
+and level (`wcag21aa` is WCAG 2.1 Level AA). Rules with no WCAG criterion run
+only when the tags include `best-practice`.
 
 ## Lanes that do not read this config
 
 - **pa11y** honors the same `A11Y_PROFILE`, but the drush command maps it to
   a pa11y-ci standard instead (`strict` = WCAG2A, `standard` = WCAG2AA,
-  `comprehensive` = WCAG2AAA), because pa11y uses named standards, not
-  rule tags. To adjust other pa11y-ci settings, create
+  `comprehensive` = WCAG2AAA, anything else = WCAG2AA), because pa11y uses
+  named standards, not rule tags. To adjust other pa11y-ci settings, create
   `tests/accessibility/pa11y/.pa11yci.base.json`; it merges over the
   generated defaults.
 - **reflow** and **meta-viewport** each test one fixed WCAG criterion

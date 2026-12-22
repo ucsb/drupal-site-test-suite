@@ -53,6 +53,7 @@ Full local/CI-style run. Runs in order, then renders the unified report:
 5. axe full-site
 6. reflow
 7. meta-viewport
+8. browser
 
 - Ignores `UTEST_CUSTOM_*` scope, so a scoped local setting can't leave the report incomplete.
 - Live per-page progress: `[1/50] Testing /home`.
@@ -72,6 +73,7 @@ to `$BASE_URL/sites/default/files/test-reports/`.
 | **Accessibility** | `drush utest:pa11y` | pa11y-ci (HTML_CodeSniffer), full sitemap | `pa11y/pa11y-report.html` |
 | **Accessibility** | `drush utest:reflow` | Reflow at 320px (WCAG 1.4.10) | `reflow/reflow-report.html` |
 | **Accessibility** | `drush utest:meta-viewport` | Zoom not blocked (WCAG 1.4.4) | `meta-viewport/meta-viewport-report.html` |
+| **Functional / Regression** | `drush utest:playwright` | Custom-code Playwright specs pass | `browser/browser-report.html` |
 | **Code Quality** | `drush utest:lint` | PHPCS, PHPStan, ESLint, cspell, composer audit, Markdown, etc. on custom code | `lint/lint-report.html` |
 | **Functional** | `drush utest:phpunit` | Custom-code PHPUnit (Unit + Kernel), report-only | `phpunit/phpunit-report.html` |
 | **Security** | `gitleaks detect --config=tests/code-quality/security/.gitleaks.toml --redact` | Committed-secret scan (details below) | Terminal output |
@@ -98,7 +100,8 @@ drush utest:phpunit
 
 - Flags override the `UTEST_CUSTOM_*` env vars; `--ignore-scope` runs the full lanes once.
 - `utest:all` ignores scope entirely and always runs the full lanes.
-- Scoped reports land at `scoped/lint/custom/index.html` and `scoped/phpunit/custom/index.html` (under `$BASE_URL/sites/default/files/test-reports/`).
+- Scoped reports land at `scoped/lint/custom/index.html` and `scoped/phpunit/custom/index.html` (under
+  `$BASE_URL/sites/default/files/test-reports/`).
 
 ## Full-site scans
 
@@ -208,6 +211,15 @@ drush utest:lint
 
 ```bash
 drush utest:alfa --max-pages=all
+```
+
+**After updating the test suite's tools (npm packages in `tests/`):**
+
+```bash
+drush utest:js-install
+node tests/accessibility/alfa/generate-rule-titles.mjs   # only after bumping @siteimprove/alfa-rules
+(cd tests && npx playwright test accessibility/meta/)
+drush utest:all
 ```
 
 ---

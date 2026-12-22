@@ -30,6 +30,7 @@ webform
 yamllint
 
 # Drupal core / framework terms
+simpletest
 autoloaded
 autoloading
 autoplay
@@ -42,6 +43,7 @@ langcode
 loadjs
 multisite
 nids
+olivero
 realpath
 renderable
 sitename
@@ -220,6 +222,12 @@ whitespaces
 wireframe
 woff
 zsh
+appserver
+dnsmasq
+envrc
+nodesource
+CAROOT
+unmatch
 
 # Accessibility vocabulary
 WCAG
@@ -260,7 +268,9 @@ ndjson
 otf
 parquet
 pdfjs
+phtm
 pptx
+shtm
 ttf
 webp
 xlsx
@@ -305,6 +315,8 @@ deque
 lando
 lndo
 colours
+whatwg
+katex
 
 # Project identifiers and module-specific terms
 activated
@@ -446,6 +458,9 @@ utmetaviewport
 worktree
 nohup
 # Technical / API vocabulary
+dedup
+nonconstructor
+unparseable
 parentheticals
 browsable
 focusables
@@ -488,6 +503,8 @@ adminevents
 commandfiles
 docblocks
 # Vendor / author / library handles
+modernizr
+pkgd
 friendsoftwig
 mglaman
 vardot
@@ -497,6 +514,8 @@ llabel
 lorder
 vlabel
 stds
+commandfile
 
 # Drush command aliases
 utphpunit
+utplaywright

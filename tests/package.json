@@ -1,32 +1,53 @@
 {
   "name": "drupal-test-suite",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "license": "GPL-2.0-or-later",
   "type": "module",
+  "engines": {
+    "node": "^22.22.2 || >=24.15.0"
+  },
   "devDependencies": {
-    "@axe-core/playwright": "^4.9.1",
-    "@axe-core/watcher": "^3.22.0",
+    "@axe-core/playwright": "^4.14.0",
+    "@axe-core/watcher": "^4.7.1",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.45.0",
-    "@siteimprove/alfa-playwright": "^0.80.1",
-    "@siteimprove/alfa-rules": "0.104.1",
-    "@siteimprove/alfa-test-utils": "^0.80.1",
+    "@siteimprove/alfa-playwright": "^0.84.5",
+    "@siteimprove/alfa-rules": "0.121.0",
+    "@siteimprove/alfa-test-utils": "^0.84.5",
     "@types/node": "^24.3.0",
-    "axe-core": "^4.10.3",
-    "cspell": "^8.16.0",
-    "editorconfig-checker": "^5.1.1",
-    "eslint": "^8.57.0",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
+    "axe-core": "^4.14.0",
+    "cspell": "^10.7.0",
+    "editorconfig-checker": "^6.2.0",
+    "eslint": "^10.16.0",
     "fast-glob": "^3.3.3",
-    "htmlhint": "^1.9.1",
-    "js-yaml": "^4.1.0",
-    "markdownlint-cli2": "^0.14.0",
-    "pa11y-ci": "^4.0.1",
-    "stylelint": "^16.2.1",
-    "stylelint-config-standard-scss": "^13.0.0",
-    "stylelint-plugin-a11y": "^1.0.1",
+    "globals": "^17.15.0",
+    "htmlhint": "^1.9.2",
+    "js-yaml": "^4.3.2",
+    "markdownlint-cli2": "^0.24.2",
+    "pa11y-ci": "^5.0.0",
+    "stylelint": "^18.2.0",
+    "stylelint-config-standard-scss": "^18.0.0",
+    "stylelint-plugin-a11y": "^1.1.0",
     "typescript": "^5.0.0"
   },
   "scripts": {
     "install:browsers": "npx playwright install --with-deps",
     "lint:upstream": "node code-quality/lint-orchestrator.js"
+  },
+  "overrides": {
+    "cheerio": {
+      "encoding-sniffer": "^1.0.2"
+    },
+    "globby": {
+      "glob": "^15.0.3"
+    },
+    "htmlhint": {
+      "glob": "^14.0.9"
+    },
+    "micromark-extension-math": {
+      "katex": "^0.19.1"
+    }
   }
 }

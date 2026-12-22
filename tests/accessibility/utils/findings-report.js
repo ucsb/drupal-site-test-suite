@@ -31,11 +31,12 @@ const TOOL_TITLES = {
   "playwright-meta-viewport": "Meta-viewport Accessibility Report",
   "pa11y-ci": "pa11y Accessibility Report",
   "phpunit": "PHPUnit (Functional / Regression) Report",
+  "playwright-browser": "Browser Behavior (Functional / Regression) Report",
 };
 
 // Non-page lanes label their scope stat differently (phpunit counts test
 // cases, lint counts files); page-crawling lanes show Pages Tested.
-const SCOPE_LABELS = { phpunit: "Tests Run" };
+const SCOPE_LABELS = { phpunit: "Tests Run", "playwright-browser": "Specs Run" };
 
 // Single-criterion lanes name the exact WCAG success criterion they verify,
 // shown next to the rule tags in the header.
@@ -57,7 +58,7 @@ function escapeHtml(s) {
 function severityCounts(findings) {
   const counts = { critical: 0, serious: 0, moderate: 0, minor: 0 };
   for (const f of findings) {
-    if (counts[f.severity] !== undefined) counts[f.severity]++;
+    if (counts[f.severity] !== undefined) counts[f.severity] += 1;
   }
   return counts;
 }
@@ -118,6 +119,40 @@ function renderFinding(f, open) {
  * @param {object} payload  A test-suite-findings.json object.
  * @returns {string} HTML document.
  */
+const SPEC_MARK = { passed: "\u2713", failed: "\u2717", skipped: "\u2013" };
+const SPEC_LABEL = { passed: "Passed", failed: "Failed", skipped: "Skipped" };
+
+/** Renders the specs a browser run executed, grouped by custom extension. */
+function renderSpecList(specs) {
+  if (!specs.length) return "";
+  const groups = new Map();
+  for (const s of specs) {
+    const key = s.extension || "(other)";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const fmtDuration = (ms) => (typeof ms !== "number" ? "" : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+  const sections = [...groups.keys()].sort().map((ext) => {
+    const rows = groups.get(ext);
+    const counts = { passed: 0, failed: 0, skipped: 0 };
+    for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
+    const tally = Object.keys(counts).filter((k) => counts[k]).map((k) => `${counts[k]} ${k}`).join(", ");
+    const items = rows.map((r) => {
+      const where = r.file ? `${r.file}${r.line ? `:${r.line}` : ""}` : "";
+      const note = r.note ? ` <span class="spec-note">${escapeHtml(r.note)}</span>` : "";
+      return `<li class="spec-row spec-${r.status}"><span class="spec-mark" aria-hidden="true">${SPEC_MARK[r.status] || "?"}</span><span class="visually-hidden">${SPEC_LABEL[r.status] || r.status}:</span> <span class="spec-title">${escapeHtml(r.title)}</span>${note}${where ? ` <code class="spec-file">${escapeHtml(where)}</code>` : ""}${r.duration_ms !== undefined ? ` <span class="spec-time">${fmtDuration(r.duration_ms)}</span>` : ""}</li>`;
+    }).join("");
+    return `<details class="spec-group" open>
+      <summary><strong>${escapeHtml(ext)}</strong> <span class="spec-tally">${rows.length} spec${rows.length === 1 ? "" : "s"}: ${escapeHtml(tally)}</span></summary>
+      <ul class="spec-list">${items}</ul>
+    </details>`;
+  }).join("");
+  return `<section class="specs" aria-labelledby="specs-heading">
+    <h2 id="specs-heading">Specs run</h2>
+    ${sections}
+  </section>`;
+}
+
 export function renderFindingsReport(payload) {
   const {
     test = "report", tool = "", surface = {}, profile = {},
@@ -154,10 +189,29 @@ export function renderFindingsReport(payload) {
   // phpunit is the one non-a11y lane using this renderer: skip the a11y
   // header lines (profile, sitemap, base URL) and label its scope stat as
   // test cases rather than crawled pages.
-  const isA11yLane = tool !== "phpunit";
+  const isA11yLane = tool !== "phpunit" && tool !== "playwright-browser";
   const isPageLane = typeof pages === "number";
   const scopeCount = isPageLane ? pages : summary.files_scanned;
   const scopeLabel = isPageLane ? "Pages Tested" : (SCOPE_LABELS[tool] || "Files Scanned");
+  // Custom-code lanes that scan extensions say how many were covered, so a
+  // reader can see the whole site was considered, not only the parts with tests.
+  const scannedCount = typeof summary.extensions_scanned === "number" ? summary.extensions_scanned : null;
+  const withSpecs = summary.extensions_with_specs || {};
+  const notEnabled = summary.extensions_not_enabled || [];
+  const scanLine = scannedCount === null ? "" : (() => {
+    const names = Object.keys(withSpecs).sort();
+    const detail = names.length
+      ? `${names.length} ship specs: ${names.map((n) => `${n} (${withSpecs[n]})`).join(", ")}`
+      : "none ship specs";
+    const skipped = notEnabled.length
+      ? ` Not enabled on this site, so their specs did not run: ${escapeHtml(notEnabled.join(", "))}.`
+      : "";
+    return `<p class="scan-line">${scannedCount} custom extension(s) scanned; ${escapeHtml(detail)}.${skipped}</p>`;
+  })();
+
+  // The browser lane lists every spec it ran, grouped by extension, so a
+  // reader sees what was covered and not only what failed.
+  const specsSection = tool === "playwright-browser" ? renderSpecList(summary.specs || []) : "";
 
   // The "Back to all reports" link points at the unified index.html, which only
   // exists after a full utest:all run. Individual lane runs have no index to
@@ -314,6 +368,23 @@ a:focus-visible, summary:focus-visible { outline: 3px solid var(--color-accent);
 .site-footer { width: min(100% - 32px, var(--max-width)); margin: 32px auto 0; padding-top: 18px; border-top: 1px solid var(--color-border); color: var(--color-text-muted); font-size: 0.8125rem; text-align: center; }
 .site-footer a { color: var(--color-accent); text-decoration: none; }
 .site-footer a:hover { text-decoration: underline; }
+.specs { margin: 20px 0 8px; }
+.specs h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.spec-group { border: 1px solid var(--color-border); border-radius: var(--radius-card); margin-bottom: 10px; background: var(--color-surface); }
+.spec-group > summary { cursor: pointer; padding: 10px 14px; list-style: none; }
+.spec-group > summary::-webkit-details-marker { display: none; }
+.spec-group > summary::before { content: "\\25B8"; color: var(--color-text-muted); margin-right: 6px; display: inline-block; transition: transform 0.15s; }
+.spec-group[open] > summary::before { transform: rotate(90deg); }
+.spec-tally { color: var(--color-text-muted); font-size: 0.875em; }
+.spec-list { list-style: none; margin: 0; padding: 0 14px 10px; }
+.spec-row { padding: 5px 0; border-top: 1px solid var(--color-border); font-size: 0.9em; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.spec-mark { font-weight: 700; min-width: 1em; }
+.spec-passed .spec-mark { color: var(--severity-pass); }
+.spec-failed .spec-mark { color: var(--severity-critical); }
+.spec-skipped .spec-mark { color: var(--color-text-muted); }
+.spec-file { font-family: var(--font-mono); font-size: 0.8em; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.spec-time { color: var(--color-text-muted); font-size: 0.8em; margin-left: auto; }
+.spec-note { color: var(--severity-moderate); font-size: 0.85em; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 </style>
 </head>
@@ -332,6 +403,7 @@ a:focus-visible, summary:focus-visible { outline: 3px solid var(--color-accent);
     ${tags ? `<p><strong>Rule Tags:</strong> ${escapeHtml(tags)}</p>` : ""}
     ${successCriterion ? `<p><strong>Success Criterion:</strong> ${escapeHtml(successCriterion)}</p>` : ""}
     ${gateLine}
+    ${scanLine}
     ${isA11yLane && surfaceUrl ? `<p><strong>Base URL:</strong> ${escapeHtml(surfaceUrl)}</p>` : ""}
     ${isA11yLane && sitemap ? `<p><strong>Sitemap:</strong> ${escapeHtml(sitemap)}</p>` : ""}
   </div>
@@ -341,7 +413,9 @@ a:focus-visible, summary:focus-visible { outline: 3px solid var(--color-accent);
     ${sevCards}
     <div class="stat-card"><div class="stat-number">${total}</div><div class="stat-label">Findings</div></div>
     <div class="stat-card"><div class="stat-number">${typeof scopeCount === "number" ? scopeCount : "—"}</div><div class="stat-label">${escapeHtml(scopeLabel)}</div></div>
+    ${scannedCount === null ? "" : `<div class="stat-card"><div class="stat-number">${scannedCount}</div><div class="stat-label">Extensions Scanned</div></div>`}
   </div>
+${specsSection}
 ${body}
 </main>
 ${backLink}

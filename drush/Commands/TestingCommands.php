@@ -11,6 +11,7 @@ use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
+use Drupal\Component\Serialization\Yaml;
 
 /**
  * Run JS-based accessibility & E2E tests through Drush.
@@ -50,6 +51,18 @@ class TestingCommands extends DrushCommands {
    * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $stream_wrapper_manager
    *   The stream wrapper manager service.
    */
+  /**
+   * Sitemap size at which pre-flight suggests a background run.
+   *
+   * The pa11y lane crawls the whole sitemap, so run time scales with this.
+   */
+  protected const SITEMAP_BACKGROUND_HINT = 100;
+
+  /**
+   * When the current lane started its tool, to tell fresh findings from stale.
+   */
+  protected ?int $laneStartedAt = NULL;
+
   public function __construct(
     ?FileSystemInterface $file_system = NULL,
     ?FileUrlGeneratorInterface $file_url_generator = NULL,
@@ -65,14 +78,90 @@ class TestingCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'utest:js-install', aliases: ['utjsi'])]
   public function jsInstall() {
-    // Skip when deps are already present; running npm i twice per utest:all is
-    // wasted network. Delete tests/node_modules to force a clean reinstall.
-    if (is_dir($this->getRepoRoot() . '/tests/node_modules')) {
-      $this->io()->text('tests/node_modules present; skipping npm install.');
+    $repoRoot = $this->getRepoRoot();
+    // Skip only when every declared package is unpacked at its locked version.
+    // Running npm twice per utest:all is wasted network, but a directory that
+    // is incomplete or behind the lockfile has to reinstall.
+    $missing = $this->missingNpmPackages($repoRoot);
+    $stale = $this->staleNpmPackages($repoRoot);
+    if (is_dir($repoRoot . '/tests/node_modules') && !$missing && !$stale) {
+      $this->io()->text('tests/node_modules complete; skipping npm install.');
       return;
     }
-    $cmd = ['bash', '-lc', 'cd tests && npm i'];
+    if ($missing) {
+      $this->io()->text('Missing from tests/node_modules: '
+        . implode(', ', $missing));
+    }
+    if ($stale) {
+      $this->io()->text('Out of date with package-lock.json: '
+        . implode(', ', array_slice($stale, 0, 10))
+        . (count($stale) > 10 ? ' (+' . (count($stale) - 10) . ' more)' : ''));
+    }
+    // Repair with npm ci: it deletes node_modules and installs the lockfile
+    // exactly. It needs a lockfile, so npm i stays the fallback for a site
+    // that has not committed one.
+    $install = is_file($repoRoot . '/tests/package-lock.json')
+      ? 'npm ci'
+      : 'npm i';
+    $cmd = ['bash', '-lc', "cd tests && $install"];
     $this->runProcess($cmd, 1800, 'Installing JS dependencies (tests/)');
+  }
+
+  /**
+   * Declared npm packages that are not unpacked in tests/node_modules.
+   */
+  protected function missingNpmPackages(string $repoRoot): array {
+    $pkgPath = $repoRoot . '/tests/package.json';
+    if (!is_file($pkgPath)) {
+      return [];
+    }
+    $pkg = json_decode((string) file_get_contents($pkgPath), TRUE);
+    $declared = array_merge(
+      array_keys($pkg['dependencies'] ?? []),
+      array_keys($pkg['devDependencies'] ?? [])
+    );
+    $missing = [];
+    foreach ($declared as $name) {
+      if (!is_dir($repoRoot . '/tests/node_modules/' . $name)) {
+        $missing[] = $name;
+      }
+    }
+    return $missing;
+  }
+
+  /**
+   * Locked npm packages whose installed version differs from the lockfile.
+   *
+   * Compares tests/package-lock.json with the copy npm writes to
+   * node_modules/.package-lock.json on install, so a pulled lockfile change
+   * triggers a reinstall.
+   */
+  protected function staleNpmPackages(string $repoRoot): array {
+    $lockPath = $repoRoot . '/tests/package-lock.json';
+    $installedPath = $repoRoot . '/tests/node_modules/.package-lock.json';
+    if (!is_file($lockPath) || !is_dir($repoRoot . '/tests/node_modules')) {
+      return [];
+    }
+    if (!is_file($installedPath)) {
+      return ['(no node_modules/.package-lock.json)'];
+    }
+    $locked = json_decode((string) file_get_contents($lockPath), TRUE)['packages'] ?? [];
+    $installed = json_decode((string) file_get_contents($installedPath), TRUE)['packages'] ?? [];
+    $stale = [];
+    foreach ($locked as $path => $info) {
+      if (!str_starts_with($path, 'node_modules/')) {
+        continue;
+      }
+      // Optional packages for other platforms (e.g. fsevents) are never
+      // installed, so their absence is expected.
+      if (!isset($installed[$path]) && !empty($info['optional'])) {
+        continue;
+      }
+      if (($installed[$path]['version'] ?? NULL) !== ($info['version'] ?? NULL)) {
+        $stale[] = substr($path, strlen('node_modules/'));
+      }
+    }
+    return $stale;
   }
 
   /**
@@ -96,9 +185,9 @@ class TestingCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'utest:browsers', aliases: ['utbr'])]
   public function browsers() {
-    // Idempotent: skip the slow reinstall when browsers already exist (e.g. on
+    // Idempotent: skip the slow reinstall when the needed builds exist (e.g. on
     // every utest:all). Delete the ms-playwright cache to force a reinstall.
-    if ($this->playwrightBrowsersPresent()) {
+    if ($this->playwrightBrowsersPresent($this->getRepoRoot())) {
       $this->io()->text('Playwright browsers already installed; skipping.');
       return;
     }
@@ -135,6 +224,7 @@ class TestingCommands extends DrushCommands {
     // PHP test/lint tooling.
     $results[] = $this->checkPhpunitInstalled($repoRoot);
     $results[] = $this->checkPdoSqlite();
+    $results[] = $this->checkBrowserSpecs();
     $results[] = $this->checkLintPhpTools($repoRoot);
 
     // Node toolchain.
@@ -150,8 +240,10 @@ class TestingCommands extends DrushCommands {
     $results[] = $this->checkBaseUrl($baseUrl);
     $results[] = $this->checkSitemap($baseUrl);
     if ($baseUrl) {
-      // Sitemap URL sanity needs BASE_URL.
+      // Sitemap URL sanity and size both need BASE_URL.
       $results[] = $this->checkSitemapUrlSanity($baseUrl);
+      $results[] = $this->checkSitemapSize($baseUrl);
+      $results[] = $this->checkNodeTrustsSite($baseUrl);
     }
 
     // Custom-paths.json globs resolve.
@@ -361,7 +453,7 @@ class TestingCommands extends DrushCommands {
   }
 
   /**
-   * Check Node version >= 20.
+   * Check Node version: 22.22.2+ on Node 22, else 24.15+ (stylelint 18).
    */
   protected function checkNodeVersion(): array {
     $node = $this->resolveNodeBinary();
@@ -371,21 +463,23 @@ class TestingCommands extends DrushCommands {
       return [
         'name' => 'Node.js installed',
         'status' => 'FAIL',
-        'message' => 'Node not found on PATH. Fix: install Node 20+ (`nvm install 20 && nvm use 20`) or use your package manager.',
+        'message' => 'Node not found on PATH. Fix: install Node 24 LTS (`nvm install 24 && nvm use 24`, or the nodejs.org installer).',
       ];
     }
     $version = trim($process->getOutput());
-    if (preg_match('/v(\d+)\./', $version, $m) && (int) $m[1] >= 20) {
-      return [
-        'name' => "Node.js >= 20 (found {$version} at {$node})",
-        'status' => 'PASS',
-        'message' => '',
-      ];
+    $name = "Node.js 22.22.2+ or 24.15+ (found {$version} at {$node})";
+    if (preg_match('/^v(\d+\.\d+\.\d+)/', $version, $m)) {
+      $found = $m[1];
+      $major = (int) $found;
+      if (($major === 22 && version_compare($found, '22.22.2', '>='))
+        || version_compare($found, '24.15.0', '>=')) {
+        return ['name' => $name, 'status' => 'PASS', 'message' => ''];
+      }
     }
     return [
-      'name' => "Node.js >= 20 (found {$version} at {$node})",
+      'name' => $name,
       'status' => 'FAIL',
-      'message' => 'Node 20 or newer required. Fix: update via your version manager (`nvm install 20 && nvm use 20`) or package manager.',
+      'message' => 'Node 22.22.2 or newer on Node 22, or 24.15 or newer, is required; Node 24 LTS is recommended. Fix: `nvm install 24 && nvm use 24`, or the nodejs.org installer.',
     ];
   }
 
@@ -403,20 +497,7 @@ class TestingCommands extends DrushCommands {
     }
     // Verify every declared dependency is installed, so a partial install
     // fails here instead of crashing a lane mid-run.
-    $missing = [];
-    $pkgPath = $repoRoot . '/tests/package.json';
-    if (is_file($pkgPath)) {
-      $pkg = json_decode((string) file_get_contents($pkgPath), TRUE);
-      $declared = array_merge(
-        array_keys($pkg['dependencies'] ?? []),
-        array_keys($pkg['devDependencies'] ?? [])
-      );
-      foreach ($declared as $name) {
-        if (!is_dir($nodeModules . '/' . $name)) {
-          $missing[] = $name;
-        }
-      }
-    }
+    $missing = $this->missingNpmPackages($repoRoot);
     if ($missing) {
       return [
         'name' => 'tests/node_modules present',
@@ -435,7 +516,7 @@ class TestingCommands extends DrushCommands {
    * Check that Playwright browsers are installed.
    */
   protected function checkPlaywrightBrowsers(string $repoRoot): array {
-    if ($this->playwrightBrowsersPresent()) {
+    if ($this->playwrightBrowsersPresent($repoRoot)) {
       return [
         'name' => 'Playwright browsers installed',
         'status' => 'PASS',
@@ -445,14 +526,14 @@ class TestingCommands extends DrushCommands {
     return [
       'name' => 'Playwright browsers installed',
       'status' => 'WARN',
-      'message' => 'Could not detect Playwright browsers. Fix: run `drush utest:browsers` if a11y tests fail.',
+      'message' => 'Playwright browsers missing or outdated. Fix: run `drush utest:browsers` if a11y tests fail.',
     ];
   }
 
   /**
-   * Whether Playwright has a chromium browser cached.
+   * Whether the chromium builds the installed Playwright needs are cached.
    */
-  protected function playwrightBrowsersPresent(): bool {
+  protected function playwrightBrowsersPresent(string $repoRoot): bool {
     // Browsers cache in ~/.cache/ms-playwright (Linux/macOS) or
     // ~/Library/Caches/ms-playwright; PLAYWRIGHT_BROWSERS_PATH overrides both.
     $home = getenv('HOME') ?: '';
@@ -461,12 +542,45 @@ class TestingCommands extends DrushCommands {
       $home . '/.cache/ms-playwright',
       $home . '/Library/Caches/ms-playwright',
     ]));
+    // Match the exact builds so a Playwright bump reinstalls. Without
+    // browsers.json (npm deps not installed), any chromium build counts.
+    $required = $this->playwrightChromiumDirs($repoRoot);
     foreach ($candidates as $path) {
-      if (is_dir($path) && !empty(glob($path . '/chromium-*'))) {
+      if (!is_dir($path)) {
+        continue;
+      }
+      if (!$required) {
+        if (!empty(glob($path . '/chromium-*'))) {
+          return TRUE;
+        }
+        continue;
+      }
+      $found = array_filter($required, fn($dir) => is_dir($path . '/' . $dir));
+      if (count($found) === count($required)) {
         return TRUE;
       }
     }
     return FALSE;
+  }
+
+  /**
+   * Cache dir names of the chromium builds the installed Playwright needs.
+   */
+  protected function playwrightChromiumDirs(string $repoRoot): array {
+    $manifest = $repoRoot . '/tests/node_modules/playwright-core/browsers.json';
+    if (!is_file($manifest)) {
+      return [];
+    }
+    $data = json_decode((string) file_get_contents($manifest), TRUE);
+    $dirs = [];
+    foreach ($data['browsers'] ?? [] as $browser) {
+      $name = $browser['name'] ?? '';
+      if (in_array($name, ['chromium', 'chromium-headless-shell'], TRUE) && !empty($browser['revision'])) {
+        // Cache dirs use underscores: chromium_headless_shell-1248.
+        $dirs[] = str_replace('-', '_', $name) . '-' . $browser['revision'];
+      }
+    }
+    return $dirs;
   }
 
   /**
@@ -521,7 +635,7 @@ class TestingCommands extends DrushCommands {
     curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $err = curl_error($ch);
-    curl_close($ch);
+    unset($ch);
 
     if ($code >= 200 && $code < 400) {
       return [
@@ -586,7 +700,7 @@ class TestingCommands extends DrushCommands {
     $effectiveUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     $curlErrNo = curl_errno($ch);
     $curlErr = curl_error($ch);
-    curl_close($ch);
+    unset($ch);
 
     $name = 'sitemap.xml reachable';
 
@@ -662,6 +776,171 @@ class TestingCommands extends DrushCommands {
   }
 
   /**
+   * Check that Node, not only PHP, can load the sitemap over HTTPS.
+   *
+   * The PHP sitemap check skips certificate verification, but the a11y lanes
+   * fetch the sitemap through Node, which rejects a local CA it does not trust.
+   */
+  protected function checkNodeTrustsSite(string $baseUrl): array {
+    $name = 'Node trusts the site certificate';
+    if (!str_starts_with(strtolower($baseUrl), 'https://')) {
+      return ['name' => "$name (http, not checked)", 'status' => 'PASS', 'message' => ''];
+    }
+    $sitemapUrl = rtrim($baseUrl, '/') . '/sitemap.xml';
+    $script = 'fetch(process.argv[1]).then(r => console.log("OK " + r.status))'
+      . '.catch(e => console.log("ERR " + ((e.cause && (e.cause.code || e.cause.message)) || e.message)))';
+    $process = new Process([$this->resolveNodeBinary(), '-e', $script, $sitemapUrl]);
+    $process->setTimeout(20);
+    try {
+      $process->run();
+    }
+    catch (\Exception $e) {
+      return ['name' => $name, 'status' => 'WARN', 'message' => 'Could not run Node to check: ' . $e->getMessage()];
+    }
+    $out = trim($process->getOutput());
+    if (str_starts_with($out, 'OK ')) {
+      return ['name' => $name, 'status' => 'PASS', 'message' => ''];
+    }
+    $error = $out !== '' ? substr($out, 4) : trim($process->getErrorOutput());
+    $tlsErrors = [
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'SELF_SIGNED_CERT_IN_CHAIN',
+      'DEPTH_ZERO_SELF_SIGNED_CERT',
+      'UNABLE_TO_GET_ISSUER_CERT',
+      'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+      'CERT_HAS_EXPIRED',
+      'ERR_TLS_CERT_ALTNAME_INVALID',
+    ];
+    if (in_array($error, $tlsErrors, TRUE)) {
+      $lines = array_merge(
+        [
+          "Node rejects the certificate for {$baseUrl} ({$error}).",
+          'The a11y lanes load the sitemap through Node, so they will report incomplete.',
+          '',
+        ],
+        $this->nodeCaHint(),
+        ['', 'Details: "Local HTTPS certificates" in tests/README.md'],
+      );
+      return [
+        'name' => $name,
+        'status' => 'FAIL',
+        // Indent continuation lines under the result; keep blank lines empty.
+        'message' => preg_replace('/ +$/m', '', implode("\n       ", $lines)),
+      ];
+    }
+    return [
+      'name' => $name,
+      'status' => 'WARN',
+      'message' => "Node could not load {$sitemapUrl} ({$error}).\n"
+      . '       The a11y lanes load the sitemap through Node, so they may fail the same way.',
+    ];
+  }
+
+  /**
+   * How to make Node trust the local CA where drush is running.
+   *
+   * Detects containers and WSL from their environment markers; anything else
+   * gets the generic advice, which works on any OS. Returns message lines.
+   */
+  protected function nodeCaHint(): array {
+    $extra = getenv('NODE_EXTRA_CA_CERTS') ?: '';
+    if ($extra !== '') {
+      return [
+        "Fix: NODE_EXTRA_CA_CERTS is set to {$extra}.",
+        '  Confirm that file is the CA that signed the site certificate.',
+      ];
+    }
+    if (getenv('LANDO') === 'ON') {
+      return [
+        'Fix (Lando container): point Node at the Lando CA:',
+        '    export NODE_EXTRA_CA_CERTS=$LANDO_CA_CERT',
+        '  tests/.lando.example.yml sets this for you.',
+      ];
+    }
+    if (getenv('IS_DDEV_PROJECT') === 'true') {
+      return [
+        'Fix (DDEV container): point Node at the DDEV CA:',
+        '    export NODE_EXTRA_CA_CERTS=$CAROOT/rootCA.pem',
+      ];
+    }
+    $lines = getenv('NODE_USE_SYSTEM_CA') === '1'
+      ? [
+        'Fix: NODE_USE_SYSTEM_CA=1 is set, so the CA is not in the system trust store.',
+        '  Install it there, or point Node at the CA file:',
+      ]
+      : [
+        'Fix: trust the local CA that signed the certificate.',
+        '  If the CA is in the system trust store:',
+        '    export NODE_USE_SYSTEM_CA=1',
+        '  Otherwise point Node at the CA file:',
+      ];
+    $lines[] = '    export NODE_EXTRA_CA_CERTS=/path/to/rootCA.pem';
+    $lines[] = '  Common CA files:';
+    $lines[] = '    Lando:         ~/.lando/certs/LandoCA.crt';
+    $lines[] = '    mkcert / DDEV: "$(mkcert -CAROOT)/rootCA.pem"';
+    $procVersion = is_readable('/proc/version') ? (string) file_get_contents('/proc/version') : '';
+    if (getenv('WSL_DISTRO_NAME') || stripos($procVersion, 'microsoft') !== FALSE) {
+      $lines[] = '  WSL has its own trust store. Import a CA made on the Windows side';
+      $lines[] = '  (update-ca-certificates), or reference it under /mnt/c/.';
+    }
+    $lines[] = '  Add the export to your shell startup file so every run gets it.';
+    return $lines;
+  }
+
+  /**
+   * Hint for running a long crawl without holding the terminal.
+   */
+  protected function backgroundRunHint(string $command): string {
+    return "run it in the background with `nohup drush $command > utest.log "
+      . '2>&1 &`, then follow it with `tail -f utest.log`';
+  }
+
+  /**
+   * Suggest a background run when the sitemap is long (warn-only).
+   */
+  protected function checkSitemapSize(string $baseUrl): array {
+    $name = 'sitemap size fits a foreground run';
+    $sitemapUrl = rtrim($baseUrl, '/') . '/sitemap.xml';
+    $ch = curl_init($sitemapUrl);
+    curl_setopt_array($ch, [
+      CURLOPT_RETURNTRANSFER => TRUE,
+      CURLOPT_FOLLOWLOCATION => TRUE,
+      CURLOPT_TIMEOUT => 10,
+      CURLOPT_SSL_VERIFYPEER => FALSE,
+    ]);
+    $body = curl_exec($ch);
+    unset($ch);
+
+    // An unreachable or non-sitemap body is checkSitemap's to report.
+    if (!is_string($body) || !str_contains($body, '<loc>')) {
+      return [
+        'name' => $name,
+        'status' => 'PASS',
+        'message' => '',
+      ];
+    }
+
+    // Count the same way the pa11y lane does, so the two numbers agree.
+    $count = substr_count($body, '<loc>');
+    if ($count < self::SITEMAP_BACKGROUND_HINT) {
+      return [
+        'name' => "$name ($count URLs)",
+        'status' => 'PASS',
+        'message' => '',
+      ];
+    }
+
+    return [
+      'name' => "$name ($count URLs)",
+      'status' => 'WARN',
+      'message' => "The sitemap has $count URLs and pa11y crawls every one of "
+      . 'them, so `drush utest:all` and `drush utest:pa11y` both hold the '
+      . 'terminal for a long time. Fix: '
+      . $this->backgroundRunHint('utest:all') . '.',
+    ];
+  }
+
+  /**
    * Flag sitemap <loc> URLs that crawl the wrong place (warn-only).
    *
    * Catches installer-prefixed and wrong-host <loc> entries from a sitemap
@@ -679,7 +958,7 @@ class TestingCommands extends DrushCommands {
     ]);
     $body = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    unset($ch);
 
     // Reachability is the prior check's job; don't double-warn here.
     if ($code < 200 || $code >= 400 || !is_string($body) || $body === '') {
@@ -749,13 +1028,19 @@ class TestingCommands extends DrushCommands {
   }
 
   /**
-   * Preflight the sitemap before launching an a11y lane.
+   * Fetches a sitemap body the way the pre-flight checks do.
    *
-   * Stops the lane cleanly if the sitemap is unreachable, empty, or built
-   * for a different host than BASE_URL. Returns TRUE only when the sitemap
-   * has URLs that point at the configured base.
+   * Uses cURL without peer verification, like the other site checks: PHP's
+   * own TLS stack doesn't trust a local development CA (Lando, DDEV, Herd,
+   * mkcert), so file_get_contents() fails on a local HTTPS site.
+   *
+   * @param string $sitemapUrl
+   *   The sitemap URL.
+   *
+   * @return string|null
+   *   The response body, or NULL if the request failed.
    */
-  protected function preflightSitemap(string $sitemapUrl, string $baseUrl): bool {
+  protected function fetchSitemap(string $sitemapUrl): ?string {
     $ch = curl_init($sitemapUrl);
     curl_setopt_array($ch, [
       CURLOPT_FOLLOWLOCATION => TRUE,
@@ -764,7 +1049,19 @@ class TestingCommands extends DrushCommands {
       CURLOPT_RETURNTRANSFER => TRUE,
     ]);
     $body = curl_exec($ch);
-    curl_close($ch);
+    unset($ch);
+    return is_string($body) ? $body : NULL;
+  }
+
+  /**
+   * Preflight the sitemap before launching an a11y lane.
+   *
+   * Stops the lane cleanly if the sitemap is unreachable, empty, or built
+   * for a different host than BASE_URL. Returns TRUE only when the sitemap
+   * has URLs that point at the configured base.
+   */
+  protected function preflightSitemap(string $sitemapUrl, string $baseUrl): bool {
+    $body = $this->fetchSitemap($sitemapUrl);
 
     $base = rtrim($baseUrl, '/');
 
@@ -1291,37 +1588,34 @@ class TestingCommands extends DrushCommands {
     $this->io()->text($message);
     $this->io()->text('');
 
-    $reportLocal  = $reportPaths['realPath'] . '/axe-full-report.html';
-    $reportWeb    = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/axe-full-report.html' : NULL;
-    $jsonLocal    = $reportPaths['realPath'] . '/test-suite-findings.json';
-    $jsonWeb      = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/test-suite-findings.json' : NULL;
-    $unifiedLocal = preg_replace('#/axe-full$#', '/index.html', $reportPaths['realPath']);
-    $unifiedWeb   = isset($reportPaths['webUrl']) ? preg_replace('#/axe-full$#', '/index.html', $reportPaths['webUrl']) : NULL;
+    $reportLocal = $reportPaths['realPath'] . '/axe-full-report.html';
+    $reportWeb   = $reportPaths['webUrl'] . '/axe-full-report.html';
+    $jsonWeb     = $reportPaths['webUrl'] . '/test-suite-findings.json';
+    $unifiedWeb  = preg_replace('#/axe-full$#', '/index.html', $reportPaths['webUrl']);
 
     if (file_exists($reportLocal)) {
       $this->io()->text('Open the report:');
-      $this->io()->text('  - ' . $reportLocal);
-      if ($reportWeb) {
-        $this->io()->text('  - ' . $reportWeb);
-      }
+      $this->io()->text('  - ' . $reportWeb);
       $this->io()->text('');
     }
     $this->io()->text('Findings (machine-readable):');
-    $this->io()->text('  - ' . $jsonLocal);
-    if ($jsonWeb) {
-      $this->io()->text('  - ' . $jsonWeb);
-    }
+    $this->io()->text('  - ' . $jsonWeb);
     $this->io()->text('');
     $this->io()->text('Also included in the unified report:');
-    $this->io()->text('  - ' . $unifiedLocal);
-    if ($unifiedWeb) {
-      $this->io()->text('  - ' . $unifiedWeb);
-    }
+    $this->io()->text('  - ' . $unifiedWeb);
     // utest:all re-renders the unified report at the end of the run, so
     // the refresh hint only applies to standalone lane runs.
     if (getenv('UTEST_ALL') !== '1') {
       $this->io()->text('  (run `drush utest:report-render` after a standalone axe run to refresh the unified report)');
     }
+  }
+
+  /**
+   * Whether a findings file predates the current run or lane.
+   */
+  protected function findingsAreStale(string $path): bool {
+    $since = (int) (getenv('UTEST_RUN_STARTED_AT') ?: ($this->laneStartedAt ?? 0));
+    return $since > 0 && is_file($path) && filemtime($path) < $since;
   }
 
   /**
@@ -1337,12 +1631,18 @@ class TestingCommands extends DrushCommands {
       $this->logger()->warning("$laneLabel emitted no test-suite-findings.json; the run is incomplete, not a pass.");
       return self::EXIT_FAILURE;
     }
+    if ($this->findingsAreStale($path)) {
+      $this->logger()->warning("$laneLabel left an older test-suite-findings.json in place; nothing was produced by this run, so it is incomplete, not a pass.");
+      return self::EXIT_FAILURE;
+    }
     $data = json_decode(file_get_contents($path), TRUE);
     $summary = is_array($data) ? ($data['summary'] ?? []) : [];
     if (($summary['status'] ?? '') === 'incomplete') {
       $errored = (int) ($summary['pages_errored'] ?? 0);
       $tested = (int) ($summary['pages_tested'] ?? 0);
-      $this->logger()->warning("$laneLabel run is incomplete ($errored of $tested page(s) errored); re-run before trusting the result.");
+      // Lanes that do not crawl pages explain themselves through a note.
+      $why = !empty($summary['note']) ? $summary['note'] : "$errored of $tested page(s) errored";
+      $this->logger()->warning("$laneLabel run is incomplete ($why); re-run before trusting the result.");
       return self::EXIT_FAILURE;
     }
     $totals = $summary['totals_by_severity'] ?? [];
@@ -1372,6 +1672,9 @@ class TestingCommands extends DrushCommands {
   protected function laneFindingsStatus(string $findingsDir): string {
     $path = $findingsDir . '/test-suite-findings.json';
     if (!is_file($path)) {
+      return 'INCOMPLETE';
+    }
+    if ($this->findingsAreStale($path)) {
       return 'INCOMPLETE';
     }
     $data = json_decode(file_get_contents($path), TRUE);
@@ -1533,32 +1836,21 @@ class TestingCommands extends DrushCommands {
     $this->io()->text($message);
     $this->io()->text('');
 
-    $reportLocal  = $reportPaths['realPath'] . '/meta-viewport-report.html';
-    $reportWeb    = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/meta-viewport-report.html' : NULL;
-    $jsonLocal    = $reportPaths['realPath'] . '/test-suite-findings.json';
-    $jsonWeb      = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/test-suite-findings.json' : NULL;
-    $unifiedLocal = preg_replace('#/meta-viewport$#', '/index.html', $reportPaths['realPath']);
-    $unifiedWeb   = isset($reportPaths['webUrl']) ? preg_replace('#/meta-viewport$#', '/index.html', $reportPaths['webUrl']) : NULL;
+    $reportLocal = $reportPaths['realPath'] . '/meta-viewport-report.html';
+    $reportWeb   = $reportPaths['webUrl'] . '/meta-viewport-report.html';
+    $jsonWeb     = $reportPaths['webUrl'] . '/test-suite-findings.json';
+    $unifiedWeb  = preg_replace('#/meta-viewport$#', '/index.html', $reportPaths['webUrl']);
 
     if (file_exists($reportLocal)) {
       $this->io()->text('Open the report:');
-      $this->io()->text('  - ' . $reportLocal);
-      if ($reportWeb) {
-        $this->io()->text('  - ' . $reportWeb);
-      }
+      $this->io()->text('  - ' . $reportWeb);
       $this->io()->text('');
     }
     $this->io()->text('Findings (machine-readable):');
-    $this->io()->text('  - ' . $jsonLocal);
-    if ($jsonWeb) {
-      $this->io()->text('  - ' . $jsonWeb);
-    }
+    $this->io()->text('  - ' . $jsonWeb);
     $this->io()->text('');
     $this->io()->text('Also included in the unified report under Low Vision / WCAG 1.4.4:');
-    $this->io()->text('  - ' . $unifiedLocal);
-    if ($unifiedWeb) {
-      $this->io()->text('  - ' . $unifiedWeb);
-    }
+    $this->io()->text('  - ' . $unifiedWeb);
     // utest:all re-renders the unified report at the end of the run, so
     // the refresh hint only applies to standalone lane runs.
     if (getenv('UTEST_ALL') !== '1') {
@@ -1576,37 +1868,340 @@ class TestingCommands extends DrushCommands {
     $this->io()->text($message);
     $this->io()->text('');
 
-    $reportLocal  = $reportPaths['realPath'] . '/reflow-report.html';
-    $reportWeb    = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/reflow-report.html' : NULL;
-    $jsonLocal    = $reportPaths['realPath'] . '/test-suite-findings.json';
-    $jsonWeb      = isset($reportPaths['webUrl']) ? $reportPaths['webUrl'] . '/test-suite-findings.json' : NULL;
-    $unifiedLocal = preg_replace('#/reflow$#', '/index.html', $reportPaths['realPath']);
-    $unifiedWeb   = isset($reportPaths['webUrl']) ? preg_replace('#/reflow$#', '/index.html', $reportPaths['webUrl']) : NULL;
+    $reportLocal = $reportPaths['realPath'] . '/reflow-report.html';
+    $reportWeb   = $reportPaths['webUrl'] . '/reflow-report.html';
+    $jsonWeb     = $reportPaths['webUrl'] . '/test-suite-findings.json';
+    $unifiedWeb  = preg_replace('#/reflow$#', '/index.html', $reportPaths['webUrl']);
 
     if (file_exists($reportLocal)) {
       $this->io()->text('Open the report:');
-      $this->io()->text('  - ' . $reportLocal);
-      if ($reportWeb) {
-        $this->io()->text('  - ' . $reportWeb);
-      }
+      $this->io()->text('  - ' . $reportWeb);
       $this->io()->text('');
     }
     $this->io()->text('Findings (machine-readable):');
-    $this->io()->text('  - ' . $jsonLocal);
-    if ($jsonWeb) {
-      $this->io()->text('  - ' . $jsonWeb);
-    }
+    $this->io()->text('  - ' . $jsonWeb);
     $this->io()->text('');
     $this->io()->text('Also included in the unified report under Low Vision / WCAG 1.4.10:');
-    $this->io()->text('  - ' . $unifiedLocal);
-    if ($unifiedWeb) {
-      $this->io()->text('  - ' . $unifiedWeb);
-    }
+    $this->io()->text('  - ' . $unifiedWeb);
     // utest:all re-renders the unified report at the end of the run, so
     // the refresh hint only applies to standalone lane runs.
     if (getenv('UTEST_ALL') !== '1') {
       $this->io()->text('  (run `drush utest:report-render` after a standalone reflow run to refresh the unified report)');
     }
+  }
+
+  /**
+   * Browser behavior specs owned by custom modules, themes, and profiles.
+   */
+  #[CLI\Command(name: 'utest:playwright', aliases: ['utplaywright'])]
+  #[CLI\Option(name: 'base-url', description: 'The site base URL. Falls back to the BASE_URL env var, then to http://127.0.0.1:8888.')]
+  #[CLI\Option(name: 'module', description: 'Comma-separated custom module machine names to scope the run to.')]
+  #[CLI\Option(name: 'modules', description: 'Alias of --module.')]
+  #[CLI\Option(name: 'theme', description: 'Comma-separated custom theme machine names to scope the run to.')]
+  #[CLI\Option(name: 'themes', description: 'Alias of --theme.')]
+  #[CLI\Option(name: 'profile', description: 'Comma-separated custom profile machine names to scope the run to.')]
+  #[CLI\Option(name: 'profiles', description: 'Alias of --profile.')]
+  #[CLI\Option(name: 'ignore-scope', description: 'Ignore UTEST_CUSTOM_* variables and run every discovered spec.')]
+  #[CLI\Usage(name: 'drush utest:playwright', description: 'Run every tests/playwright spec found under custom code, unless UTEST_CUSTOM_* scope variables are set.')]
+  #[CLI\Usage(name: 'drush utest:playwright --modules=foo', description: 'Run the browser specs of one custom module.')]
+  public function playwright(
+    array $options = [
+      'base-url' => NULL,
+      'module' => NULL,
+      'modules' => NULL,
+      'theme' => NULL,
+      'themes' => NULL,
+      'profile' => NULL,
+      'profiles' => NULL,
+      'ignore-scope' => FALSE,
+    ],
+  ) {
+    $this->io()->section('Custom-code browser specs (Functional / Regression)');
+
+    $root = defined('DRUPAL_ROOT') ? dirname(DRUPAL_ROOT) : dirname(getcwd());
+    $baseUrl = $options['base-url'] ?: getenv('BASE_URL') ?: 'http://127.0.0.1:8888';
+    $scope = !empty($options['ignore-scope'])
+      ? $this->emptyCustomCodeScope()
+      : $this->getCustomCodeScope($options);
+
+    if ($scope['is_scoped']) {
+      $this->io()->text($this->formatCustomCodeScopeMessage($scope));
+      $scopedBasePaths = $this->getReportPaths('scoped/browser/custom', $baseUrl);
+      $this->removeDirectory($scopedBasePaths['realPath']);
+      mkdir($scopedBasePaths['realPath'], 0777, TRUE);
+      $reportPaths = $this->getReportPaths('scoped/browser/custom/browser', $baseUrl);
+    }
+    else {
+      $reportPaths = $this->getReportPaths('browser', $baseUrl);
+    }
+    if (!is_dir($reportPaths['realPath'])) {
+      mkdir($reportPaths['realPath'], 0777, TRUE);
+    }
+
+    $scanned = $this->listCustomExtensions($root, $scope);
+    $extensions = $this->discoverBrowserSpecs($root, $scope);
+    $this->io()->text(sprintf('  Scanned %d custom extension(s); %d ship browser specs.', count($scanned), count($extensions)));
+    // Specs exercise routes and config an extension provides, so only the
+    // extensions enabled on this site run.
+    // Recorded next to the report so the scan shows in the results too.
+    $withSpecs = [];
+    foreach ($extensions as $extension) {
+      $withSpecs[$extension['name']] = count($extension['specs']);
+    }
+    $enabled = $this->enabledExtensions();
+    $notEnabled = [];
+    if ($enabled !== NULL) {
+      foreach ($extensions as $i => $extension) {
+        if (!in_array($extension['name'], $enabled, TRUE)) {
+          $notEnabled[] = $extension['name'];
+          unset($extensions[$i]);
+        }
+      }
+      $extensions = array_values($extensions);
+      if ($notEnabled) {
+        $this->io()->text('  Not enabled on this site, specs skipped: ' . implode(', ', $notEnabled));
+      }
+    }
+    $specs = array_merge(...array_column($extensions, 'specs') ?: [[]]);
+    $scan = ['extensions' => $scanned, 'with_specs' => $withSpecs, 'not_enabled' => $notEnabled];
+    file_put_contents($reportPaths['realPath'] . '/browser-scan.json', json_encode($scan, JSON_PRETTY_PRINT));
+    foreach ($extensions as $extension) {
+      $this->io()->text(sprintf('  %s: %d spec(s)', $extension['name'], count($extension['specs'])));
+    }
+
+    $jsonReport = $reportPaths['realPath'] . '/playwright.json';
+    // A report left by an earlier run must not stand in for this one.
+    if (file_exists($jsonReport)) {
+      unlink($jsonReport);
+    }
+    $reachable = $this->checkBaseUrl((string) $baseUrl);
+    if ($specs && $reachable['status'] !== 'PASS') {
+      // Nothing can be verified against an unreachable site; the converter
+      // records the run as incomplete rather than as failures or a pass.
+      $this->io()->warning($reachable['message'] ?: 'BASE_URL is not reachable.');
+      $jsonReport = '-';
+    }
+    elseif ($specs) {
+      $siteEnv = $this->resolveBrowserSpecEnv($extensions);
+      if ($siteEnv) {
+        $this->io()->text('  Site settings resolved for specs: ' . implode(', ', array_keys($siteEnv)));
+      }
+      $env = ['BASE_URL' => (string) $baseUrl, 'BROWSER_JSON_REPORT' => $jsonReport] + $siteEnv;
+      $cmd = [
+        'bash',
+        '-lc',
+        'cd tests && npx playwright test --config=functional/playwright.config.ts '
+        . implode(' ', array_map('escapeshellarg', $specs)),
+      ];
+      try {
+        $this->runProcess($cmd, 3600, 'Browser specs', $env);
+      }
+      catch (\RuntimeException $e) {
+        // A failed spec exits non-zero; the gate reads the emitted findings.
+        $this->io()->text('Browser specs exited non-zero; deriving the result from findings.');
+      }
+    }
+    else {
+      $this->io()->text('No browser specs found; recording a clean pass.');
+      $jsonReport = '-';
+    }
+
+    try {
+      $this->runProcess([
+        'bash',
+        '-lc',
+        'cd tests && node functional/browser-findings.mjs '
+        . escapeshellarg($jsonReport) . ' ' . escapeshellarg($reportPaths['realPath']) . ' ' . count($specs),
+      ], 120, 'Browser findings');
+    }
+    catch (\RuntimeException $e) {
+      $this->io()->error('Browser findings could not be written: ' . $e->getMessage());
+      return self::EXIT_FAILURE;
+    }
+
+    $this->displayBrowserLocations('Browser specs completed.', $reportPaths);
+    return $this->gateLaneFindings($reportPaths['realPath'], 'Browser specs');
+  }
+
+  /**
+   * Lists the custom extensions the browser lane scans, honoring scope.
+   *
+   * @return string[]
+   *   Machine names, sorted.
+   */
+  protected function listCustomExtensions(string $root, array $scope): array {
+    $names = [];
+    foreach (['modules', 'themes', 'profiles'] as $type) {
+      $base = $root . '/web/' . $type . '/custom';
+      if (!is_dir($base)) {
+        continue;
+      }
+      foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($base, \FilesystemIterator::SKIP_DOTS)) as $file) {
+        if (!$file->isFile() || !str_ends_with($file->getFilename(), '.info.yml') || str_contains($file->getPath(), '/node_modules/')) {
+          continue;
+        }
+        $name = basename($file->getFilename(), '.info.yml');
+        if ($name !== basename($file->getPath())) {
+          continue;
+        }
+        if ($scope['is_scoped'] && !in_array($name, $scope[$type] ?? [], TRUE)) {
+          continue;
+        }
+        $names[] = $name;
+      }
+    }
+    sort($names);
+    return $names;
+  }
+
+  /**
+   * Finds tests/playwright specs under custom extensions, honoring scope.
+   *
+   * @return array[]
+   *   One row per extension: name, type, dir, specs (absolute paths).
+   */
+  protected function discoverBrowserSpecs(string $root, array $scope): array {
+    $found = [];
+    foreach (['modules', 'themes', 'profiles'] as $type) {
+      $base = $root . '/web/' . $type . '/custom';
+      if (!is_dir($base)) {
+        continue;
+      }
+      $iterator = new \RecursiveIteratorIterator(
+        new \RecursiveCallbackFilterIterator(
+          new \RecursiveDirectoryIterator($base, \FilesystemIterator::SKIP_DOTS),
+          static fn (\SplFileInfo $f) => !in_array($f->getFilename(), ['node_modules', 'vendor'], TRUE),
+        ),
+        \RecursiveIteratorIterator::SELF_FIRST,
+      );
+      foreach ($iterator as $item) {
+        if (!$item->isDir() || $item->getFilename() !== 'playwright' || basename($item->getPath()) !== 'tests') {
+          continue;
+        }
+        $extDir = dirname($item->getPath());
+        $name = basename($extDir);
+        if (!glob($extDir . '/*.info.yml')) {
+          continue;
+        }
+        if ($scope['is_scoped'] && !in_array($name, $scope[$type] ?? [], TRUE)) {
+          continue;
+        }
+        $specs = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($item->getPathname(), \FilesystemIterator::SKIP_DOTS)) as $file) {
+          if ($file->isFile() && str_ends_with($file->getFilename(), '.spec.ts')) {
+            $specs[] = $file->getPathname();
+          }
+        }
+        sort($specs);
+        $found[] = ['name' => $name, 'type' => $type, 'dir' => $item->getPathname(), 'specs' => $specs];
+      }
+    }
+    usort($found, static fn (array $a, array $b) => strcmp($a['name'], $b['name']));
+    return $found;
+  }
+
+  /**
+   * Resolves each extension's tests/playwright/env.yml into env variables.
+   *
+   * Each entry maps a variable name to "config_name:key".
+   */
+  protected function resolveBrowserSpecEnv(array $extensions): array {
+    $env = [];
+    foreach ($extensions as $extension) {
+      $manifest = $extension['dir'] . '/env.yml';
+      if (!is_file($manifest)) {
+        continue;
+      }
+      $map = Yaml::decode((string) file_get_contents($manifest)) ?: [];
+      foreach ($map as $variable => $target) {
+        if (!is_string($target) || !str_contains($target, ':')) {
+          continue;
+        }
+        [$configName, $key] = explode(':', $target, 2);
+        $value = $this->readSiteConfig($configName, $key);
+        if ($value !== NULL) {
+          $env[(string) $variable] = $value;
+        }
+      }
+    }
+    return $env;
+  }
+
+  /**
+   * Lists the modules, themes, and profiles enabled on the site.
+   *
+   * @return string[]|null
+   *   Machine names, or NULL when the site could not be asked.
+   */
+  protected function enabledExtensions(): ?array {
+    $root = defined('DRUPAL_ROOT') ? dirname(DRUPAL_ROOT) : dirname(getcwd());
+    $drush = is_file($root . '/vendor/bin/drush') ? $root . '/vendor/bin/drush' : 'drush';
+    $process = new Process(
+      [$drush, 'pm:list', '--status=enabled', '--type=module,theme,profile', '--field=name', '--format=list'],
+      $root,
+    );
+    $process->run();
+    if (!$process->isSuccessful()) {
+      $this->io()->text('  Enabled extensions could not be read; running every discovered spec.');
+      return NULL;
+    }
+    $names = preg_split('/\s+/', trim($process->getOutput())) ?: [];
+    return array_values(array_filter($names));
+  }
+
+  /**
+   * Reads one site configuration value through drush.
+   *
+   * This commandfile runs without a bootstrapped container, so the value is
+   * read by a child drush process the way the lanes shell out to node.
+   */
+  protected function readSiteConfig(string $configName, string $key): ?string {
+    $root = defined('DRUPAL_ROOT') ? dirname(DRUPAL_ROOT) : dirname(getcwd());
+    $drush = is_file($root . '/vendor/bin/drush') ? $root . '/vendor/bin/drush' : 'drush';
+    $process = new Process([$drush, 'config:get', $configName, $key, '--format=string'], $root);
+    $process->run();
+    if (!$process->isSuccessful()) {
+      return NULL;
+    }
+    $value = trim($process->getOutput());
+    return $value === '' ? NULL : $value;
+  }
+
+  /**
+   * Prints where the browser lane wrote its report and findings.
+   */
+  protected function displayBrowserLocations(string $message, array $reportPaths): void {
+    $this->io()->text($message);
+    $this->io()->text('');
+    $reportLocal = $reportPaths['realPath'] . '/browser-report.html';
+    if (file_exists($reportLocal)) {
+      $this->io()->text('Open the report:');
+      $this->io()->text('  - ' . $reportPaths['webUrl'] . '/browser-report.html');
+      $this->io()->text('');
+    }
+    $this->io()->text('Findings (machine-readable):');
+    $this->io()->text('  - ' . $reportPaths['webUrl'] . '/test-suite-findings.json');
+    $this->io()->text('');
+    $this->io()->text('Also included in the unified report under Functional / Regression.');
+    if (getenv('UTEST_ALL') !== '1') {
+      $this->io()->text('  (run `drush utest:report-render` after a standalone browser run to refresh the unified report)');
+    }
+  }
+
+  /**
+   * Reports how many browser specs the lane would discover.
+   */
+  protected function checkBrowserSpecs(): array {
+    $root = defined('DRUPAL_ROOT') ? dirname(DRUPAL_ROOT) : dirname(getcwd());
+    $extensions = $this->discoverBrowserSpecs($root, $this->emptyCustomCodeScope());
+    $count = array_sum(array_map(static fn (array $e) => count($e['specs']), $extensions));
+    return [
+      'name' => 'Browser specs under custom code',
+      'status' => 'PASS',
+      'message' => $count
+        ? sprintf('%d spec(s) in %d extension(s); run with `drush utest:playwright`.', $count, count($extensions))
+        : 'No tests/playwright specs found; utest:playwright records a clean pass.',
+    ];
   }
 
   /**
@@ -1642,7 +2237,7 @@ class TestingCommands extends DrushCommands {
 
     // Validate sitemap accessibility.
     $this->io()->text('Validating sitemap accessibility...');
-    $sitemapContent = @file_get_contents($sitemap);
+    $sitemapContent = $this->fetchSitemap($sitemap);
     if (!$sitemapContent) {
       throw new \RuntimeException("Sitemap not accessible: $sitemap. Please ensure the site is running and the sitemap exists.");
     }
@@ -1658,6 +2253,13 @@ class TestingCommands extends DrushCommands {
     }
 
     $this->io()->text("Sitemap validated: found $urlCount URLs to test");
+
+    // This lane crawls the whole sitemap, so say so while there is still time
+    // to stop and restart it detached.
+    if ($urlCount >= self::SITEMAP_BACKGROUND_HINT) {
+      $this->io()->text('That is a long crawl. To avoid holding the terminal, '
+        . $this->backgroundRunHint('utest:pa11y') . '.');
+    }
 
     // Get report paths for consistent reporting.
     $reportPaths = $this->getReportPaths('pa11y', $base);
@@ -1726,18 +2328,44 @@ class TestingCommands extends DrushCommands {
       $logPath = $reportPaths['realPath'] . '/pa11y.log';
       $escapedSitemap = escapeshellarg($sitemap);
       $escapedJsonPath = escapeshellarg($jsonPath);
-      $escapedLogPath = escapeshellarg($logPath);
-      // Write JSON directly to file; stderr goes to log file.
+      // Under --json pa11y-ci prints results to stdout only once the whole
+      // crawl is done, and stays quiet on stderr while it succeeds. Say what
+      // is coming so the wait does not read as a hang.
+      $this->io()->text("Crawling $urlCount URLs. pa11y-ci reports nothing "
+        . 'until the crawl finishes, so expect no per-page output.');
+      // JSON goes straight to the file. stderr stays on the pipe instead of
+      // redirecting to the log, so failures surface while they happen.
       $cmd = [
         'bash',
         '-lc',
-        "cd tests && npx pa11y-ci --sitemap $escapedSitemap --json > $escapedJsonPath 2>$escapedLogPath",
+        "cd tests && npx pa11y-ci --sitemap $escapedSitemap --json > $escapedJsonPath",
       ];
 
       $process = new Process($cmd);
       $process->setTimeout(7200);
       $process->setEnv(array_merge($_ENV, $_SERVER));
-      $process->run();
+      $startedAt = time();
+      $process->start(function ($type, $buffer) {
+        if ($type === Process::ERR) {
+          $this->output()->write($buffer);
+        }
+      });
+      // Heartbeat, because a lane that is crawling and one that has died look
+      // identical when neither prints anything.
+      $lastTick = $startedAt;
+      while ($process->isRunning()) {
+        usleep(500000);
+        if (time() - $lastTick >= 30) {
+          $lastTick = time();
+          $elapsed = $this->formatElapsed(time() - $startedAt);
+          $this->io()->text("  still crawling ($elapsed elapsed)");
+        }
+      }
+      $process->wait();
+      // The report footer links to pa11y.log, so keep writing it.
+      file_put_contents($logPath, $process->getErrorOutput());
+      $this->io()->text('pa11y-ci finished in '
+        . $this->formatElapsed(time() - $startedAt) . '.');
 
       // Read JSON from the file that pa11y-ci wrote directly.
       $jsonData = NULL;
@@ -1785,7 +2413,7 @@ class TestingCommands extends DrushCommands {
       $this->io()->text('  - Site pages returning errors (404, 500, etc.)');
 
       if (file_exists($reportPaths['realPath'] . '/pa11y.log')) {
-        $this->io()->text('Check the log file for detailed error information: ' . $reportPaths['realPath'] . '/pa11y.log');
+        $this->io()->text('Check the log file for detailed error information: ' . $reportPaths['webUrl'] . '/pa11y.log');
       }
 
       return self::EXIT_FAILURE;
@@ -1921,17 +2549,11 @@ class TestingCommands extends DrushCommands {
     $reportLocal = $reportPaths['realPath'] . '/phpunit-report.html';
     if (file_exists($reportLocal)) {
       $this->io()->text('Open the report:');
-      $this->io()->text('  - ' . $reportLocal);
-      if (!empty($reportPaths['webUrl'])) {
-        $this->io()->text('  - ' . $reportPaths['webUrl'] . '/phpunit-report.html');
-      }
+      $this->io()->text('  - ' . $reportPaths['webUrl'] . '/phpunit-report.html');
       $this->io()->text('');
     }
     $this->io()->text('Findings (machine-readable):');
-    $this->io()->text('  - ' . $reportPaths['realPath'] . '/test-suite-findings.json');
-    if (!empty($reportPaths['webUrl'])) {
-      $this->io()->text('  - ' . $reportPaths['webUrl'] . '/test-suite-findings.json');
-    }
+    $this->io()->text('  - ' . $reportPaths['webUrl'] . '/test-suite-findings.json');
     $this->io()->text('');
   }
 
@@ -2058,6 +2680,20 @@ class TestingCommands extends DrushCommands {
       }
     }
     return array_values($items);
+  }
+
+  /**
+   * Format a duration in seconds as a short human-readable string.
+   */
+  protected function formatElapsed(int $seconds): string {
+    if ($seconds < 60) {
+      return $seconds . 's';
+    }
+    $minutes = intdiv($seconds, 60);
+    if ($minutes < 60) {
+      return $minutes . 'm ' . ($seconds % 60) . 's';
+    }
+    return intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm';
   }
 
   /**
@@ -2238,7 +2874,7 @@ class TestingCommands extends DrushCommands {
   #[CLI\Option(name: 'a11y-profile', description: 'Accessibility profile for Alfa/axe lanes: strict, standard, comprehensive, or custom.')]
   #[CLI\Option(name: 'a11y-custom-tags', description: 'Comma-separated rule tags when --a11y-profile=custom.')]
   #[CLI\Option(name: 'a11y-severity-levels', description: 'Comma-separated severity levels for selected a11y lanes.')]
-  #[CLI\Usage(name: 'drush utest:all', description: 'Run full custom-code lint, full custom-code PHPUnit, full-site Alfa, pa11y, axe, reflow, meta-viewport, then render the report.')]
+  #[CLI\Usage(name: 'drush utest:all', description: 'Run full custom-code lint, full custom-code PHPUnit, full-site Alfa, pa11y, axe, reflow, meta-viewport, browser specs, then render the report.')]
   #[CLI\Usage(name: 'drush utest:all --base-url=https://site.test', description: 'Run the full suite against an explicit local site URL.')]
   #[CLI\Usage(name: 'drush utest:all --sitemap-url=https://site.test/sitemap.xml', description: 'Run full-site a11y lanes against an explicit sitemap.')]
   #[CLI\Usage(name: 'UTEST_CUSTOM_MODULES=foo drush utest:all', description: 'Still runs full custom-code lint/PHPUnit; utest:all ignores UTEST_CUSTOM_* scope variables.')]
@@ -2269,6 +2905,9 @@ class TestingCommands extends DrushCommands {
     // commands leave this unset, so their standalone reports omit the link.
     putenv('UTEST_ALL=1');
     $_ENV['UTEST_ALL'] = '1';
+    // Findings older than this belong to an earlier run and are never used.
+    putenv('UTEST_RUN_STARTED_AT=' . time());
+    $_ENV['UTEST_RUN_STARTED_AT'] = (string) time();
 
     // Ensure JS deps and browsers exist.
     try {
@@ -2402,6 +3041,16 @@ class TestingCommands extends DrushCommands {
       $this->logger()->warning('Meta-viewport audit did not complete: ' . $e->getMessage());
     }
 
+    // Run the browser specs custom extensions ship under tests/playwright.
+    try {
+      $exit = $this->playwright(['base-url' => $options['base-url'], 'ignore-scope' => TRUE]);
+      $testResults['browser'] = $this->a11yLaneStatus('browser', (int) $exit, (string) $options['base-url']);
+    }
+    catch (\Exception $e) {
+      $testResults['browser'] = 'INCOMPLETE';
+      $this->logger()->warning('Browser specs did not complete: ' . $e->getMessage());
+    }
+
     // Render the unified Test Report (utest:report-render) if requested.
     if (!empty($options['index'])) {
       // Accessibility, Security, and Code Quality Report — the canonical
@@ -2456,7 +3105,7 @@ class TestingCommands extends DrushCommands {
     }
     $this->io()->table(['Lane', 'Result'], $rows);
 
-    $gatingLanes = ['alfa-full', 'pa11y', 'axe-full', 'reflow', 'meta-viewport', 'report'];
+    $gatingLanes = ['alfa-full', 'pa11y', 'axe-full', 'reflow', 'meta-viewport', 'browser', 'report'];
     $failedLanes = array_keys(array_filter(
       $testResults,
       static fn ($result, $lane) => in_array($result, ['FAILED', 'INCOMPLETE'], TRUE) && in_array($lane, $gatingLanes, TRUE),
@@ -2895,8 +3544,7 @@ HTML;
 
     // Show only the descriptive report (simplified approach)
     $descriptiveName = $this->getDescriptiveReportName($testType);
-    $this->io()->text('  - HTML (local): ' . $reportPaths['realPath'] . '/' . $descriptiveName);
-    $this->io()->text('  - HTML (web): ' . $reportPaths['webUrl'] . '/' . $descriptiveName);
+    $this->io()->text('  - HTML: ' . $reportPaths['webUrl'] . '/' . $descriptiveName);
 
     // Display any additional reports.
     foreach ($additionalReports as $report) {
@@ -2926,8 +3574,7 @@ HTML;
     $this->io()->text('');
     $this->io()->text('CUSTOM ALFA VISUAL REPORT (Recommended):');
     if ($customHtmlExists) {
-      $this->io()->text('  - HTML (local): ' . $reportPaths['realPath'] . '/alfa-full-report.html');
-      $this->io()->text('  - HTML (web): ' . $reportPaths['webUrl'] . '/alfa-full-report.html');
+      $this->io()->text('  - HTML: ' . $reportPaths['webUrl'] . '/alfa-full-report.html');
       $this->io()->text('     → Interactive visual report with severity filtering, WCAG grouping, and detailed fix recommendations');
     }
     else {
@@ -2937,8 +3584,7 @@ HTML;
     $this->io()->text('');
     $this->io()->text('STANDARD PLAYWRIGHT REPORT:');
     if ($standardHtmlExists) {
-      $this->io()->text('  - HTML (local): ' . $reportPaths['realPath'] . '/index.html');
-      $this->io()->text('  - HTML (web): ' . $reportPaths['webUrl'] . '/index.html');
+      $this->io()->text('  - HTML: ' . $reportPaths['webUrl'] . '/index.html');
       $this->io()->text('     → Standard Playwright test results and execution details');
     }
     else {
@@ -2949,8 +3595,7 @@ HTML;
     $this->io()->text('');
     $this->io()->text('JSON DATA:');
     if ($jsonExists) {
-      $this->io()->text('  - JSON (local): ' . $reportPaths['realPath'] . '/alfa-full-site-report.json');
-      $this->io()->text('  - JSON (web): ' . $reportPaths['webUrl'] . '/alfa-full-site-report.json');
+      $this->io()->text('  - JSON: ' . $reportPaths['webUrl'] . '/alfa-full-site-report.json');
       $this->io()->text('     → Raw data for programmatic analysis and integration');
     }
     else {
@@ -2982,16 +3627,17 @@ HTML;
     $htmlExists = file_exists($reportPaths['realPath'] . '/lint-report.html');
 
     if ($htmlExists) {
-      $this->io()->text('  - HTML (local): ' . $reportPaths['realPath'] . '/lint-report.html');
-      $this->io()->text('  - HTML (web): ' . $reportPaths['webUrl'] . '/lint-report.html');
-      $this->io()->text('     → Interactive report with detailed linting results and issue breakdown');
+      $unifiedWeb = preg_replace('#/lint$#', '/index.html', $reportPaths['webUrl']);
+      $this->io()->text('  - Detailed report: ' . $reportPaths['webUrl'] . '/lint-report.html');
+      $this->io()->text('  - Unified report: ' . $unifiedWeb);
+      $this->io()->text('  - Findings (JSON): ' . $reportPaths['webUrl'] . '/test-suite-findings.json');
     }
     else {
       $this->logger()->warning('HTML report not found - check linting execution logs');
     }
 
     $this->io()->text('');
-    $this->io()->text('TIP: Open the HTML report for a comprehensive view of all linting issues!');
+    $this->io()->text('TIP: Open the unified report in your local site to review the findings.');
   }
 
   /**
@@ -3473,6 +4119,7 @@ HTML;
    */
   protected function runProcess(array $cmd, int $timeout, string $label, array $extraEnv = []) {
     $this->io()->section($label);
+    $this->laneStartedAt ??= time();
     $env = array_merge($_ENV, $_SERVER, $extraEnv);
     $process = new Process($cmd);
     $process->setTimeout($timeout);

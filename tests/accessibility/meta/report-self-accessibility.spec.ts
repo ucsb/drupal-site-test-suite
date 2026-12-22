@@ -13,6 +13,7 @@
  */
 
 import { test, expect } from "@playwright/test";
+import type { Result } from "axe-core";
 import AxeBuilder from "@axe-core/playwright";
 import { readFileSync, writeFileSync } from "fs";
 import { join, resolve, dirname } from "path";
@@ -47,9 +48,9 @@ test.describe("Unified report shell — self-accessibility", () => {
 
     // Open every collapsed <details> so axe evaluates the full content,
     // including finding bodies and impact group panels.
-    await page.$$eval("details:not([open])", (els) =>
-      els.forEach((e) => e.setAttribute("open", "")),
-    );
+    await page.$$eval("details:not([open])", (els) => {
+      for (const e of els) e.setAttribute("open", "");
+    });
 
     const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
     expect(results.violations, formatViolations(results.violations)).toEqual([]);
@@ -65,11 +66,11 @@ test.describe("Unified report shell — self-accessibility", () => {
   });
 });
 
-function formatViolations(violations: any[]): string {
+function formatViolations(violations: Result[]): string {
   if (!violations.length) return "";
   return violations
     .map((v) => {
-      const nodes = v.nodes.map((n: any) => `    ${n.target.join(" → ")}`).join("\n");
+      const nodes = v.nodes.map((n) => `    ${n.target.join(" → ")}`).join("\n");
       return `  ${v.id} (${v.impact}): ${v.help}\n${nodes}`;
     })
     .join("\n\n");

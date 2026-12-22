@@ -1,6 +1,6 @@
 /**
  * Accessibility Rule Mappings and Reference
- * 
+ *
  * This file provides reference information about available rule tags,
  * severity levels, and framework-specific rule differences between
  * axe-core and Siteimprove Alfa.
@@ -20,7 +20,7 @@ const RULE_TAG_DESCRIPTIONS = {
   },
   'wcag2aa': {
     description: 'WCAG 2.0 Level AA compliance rules',
-    level: 'AA', 
+    level: 'AA',
     version: '2.0',
     examples: ['Color contrast 4.5:1', 'Text can resize to 200%', 'Focus is visible']
   },
@@ -30,7 +30,7 @@ const RULE_TAG_DESCRIPTIONS = {
     version: '2.0',
     examples: ['Color contrast 7:1', 'No flashing content', 'Context-sensitive help']
   },
-  
+
   // WCAG 2.1 Tags
   'wcag21a': {
     description: 'WCAG 2.1 Level A compliance rules',
@@ -50,7 +50,7 @@ const RULE_TAG_DESCRIPTIONS = {
     version: '2.1',
     examples: ['Animation from interactions', 'Concurrent input mechanisms']
   },
-  
+
   // WCAG 2.2 Tags (Future support)
   'wcag22a': {
     description: 'WCAG 2.2 Level A compliance rules',
@@ -64,7 +64,7 @@ const RULE_TAG_DESCRIPTIONS = {
     version: '2.2',
     examples: ['Focus not obscured enhanced', 'Dragging movements']
   },
-  
+
   // Best Practices and Categories
   'best-practice': {
     description: 'Accessibility best practices beyond WCAG requirements',
@@ -73,7 +73,7 @@ const RULE_TAG_DESCRIPTIONS = {
     examples: ['Descriptive link text', 'Logical tab order', 'Consistent navigation'],
     note: 'Supported by axe-core; Alfa includes best practices in comprehensive rule coverage'
   },
-  
+
   // Category-specific tags (primarily axe-core)
   'cat.color': {
     description: 'Color and contrast related rules',
@@ -164,7 +164,7 @@ const FRAMEWORK_DIFFERENCES = {
       'Real-time testing in DevTools'
     ]
   },
-  
+
   'siteimprove-alfa': {
     name: 'Siteimprove Alfa',
     ruleCount: '100+',
@@ -192,7 +192,7 @@ const FRAMEWORK_DIFFERENCES = {
 
 /**
  * Get rule tag information
- * 
+ *
  * @param {string} tag - Rule tag to get information for
  * @returns {object} Tag information object
  */
@@ -206,7 +206,7 @@ function getRuleTagInfo(tag) {
 
 /**
  * Get severity level information
- * 
+ *
  * @param {string} level - Severity level to get information for
  * @returns {object} Severity information object
  */
@@ -220,7 +220,7 @@ function getSeverityInfo(level) {
 
 /**
  * Get framework comparison information
- * 
+ *
  * @param {string} framework - Framework to get information for
  * @returns {object} Framework information object
  */
@@ -235,14 +235,14 @@ function getFrameworkInfo(framework) {
 
 /**
  * Get recommended tags for a specific compliance level
- * 
+ *
  * @param {string} level - Compliance level ('a', 'aa', 'aaa', 'best-practice')
  * @param {string} version - WCAG version ('2.0', '2.1', '2.2', 'all')
  * @returns {array} Array of recommended rule tags
  */
 function getRecommendedTags(level = 'aa', version = 'all') {
   const tags = [];
-  
+
   if (version === 'all' || version === '2.0') {
     if (level === 'a' || level === 'aa' || level === 'aaa') {
       tags.push('wcag2a');
@@ -254,7 +254,7 @@ function getRecommendedTags(level = 'aa', version = 'all') {
       tags.push('wcag2aaa');
     }
   }
-  
+
   if (version === 'all' || version === '2.1') {
     if (level === 'a' || level === 'aa' || level === 'aaa') {
       tags.push('wcag21a');
@@ -266,7 +266,7 @@ function getRecommendedTags(level = 'aa', version = 'all') {
       tags.push('wcag21aaa');
     }
   }
-  
+
   if (version === 'all' || version === '2.2') {
     if (level === 'a' || level === 'aa' || level === 'aaa') {
       tags.push('wcag22a');
@@ -275,11 +275,11 @@ function getRecommendedTags(level = 'aa', version = 'all') {
       tags.push('wcag22aa');
     }
   }
-  
+
   if (level === 'best-practice') {
     tags.push('best-practice');
   }
-  
+
   return tags;
 }
 

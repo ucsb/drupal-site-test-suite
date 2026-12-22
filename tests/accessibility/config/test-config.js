@@ -23,26 +23,26 @@ const testProfiles = ['strict', 'standard', 'comprehensive', 'custom'];
 
 testProfiles.forEach(profileName => {
   console.log(`\nTesting Profile: ${profileName.toUpperCase()}`);
-  
+
   // Set environment variable for testing
   process.env.A11Y_PROFILE = profileName;
-  
+
   if (profileName === 'custom') {
     process.env.A11Y_CUSTOM_TAGS = 'wcag2a,wcag21aa,best-practice';
   }
-  
+
   // Test profile info
   const profileInfo = getProfileInfo();
   console.log(`   Profile Info: ${profileInfo.name}`);
   console.log(`   Description: ${profileInfo.description}`);
-  
+
   // Test framework-specific configurations
   ['axe', 'alfa', 'shared'].forEach(framework => {
     const config = getAccessibilityConfig(framework);
     console.log(`   ${framework.toUpperCase()} Config:`);
     console.log(`      Tags: ${config.tags.join(', ')}`);
     console.log(`      Severity: ${config.severity ? config.severity.join(', ') : 'default'}`);
-    
+
     if (config.options) {
       console.log(`      Options: ${Object.keys(config.options).join(', ')}`);
     }

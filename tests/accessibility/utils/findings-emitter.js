@@ -140,9 +140,9 @@ export function computeSummary(findings, { pages_tested, files_scanned, pages_er
     "content": 0, "code-quality": 0, "security": 0, "uncategorized": 0
   };
   for (const f of findings) {
-    if (totals_by_severity[f.severity] !== undefined) totals_by_severity[f.severity]++;
+    if (totals_by_severity[f.severity] !== undefined) totals_by_severity[f.severity] += 1;
     const ic = f.impact_category || "uncategorized";
-    if (totals_by_impact[ic] !== undefined) totals_by_impact[ic]++;
+    if (totals_by_impact[ic] !== undefined) totals_by_impact[ic] += 1;
   }
   // A page-crawling lane that tested 0 pages verified nothing, so it is not a
   // pass; report it as incomplete rather than a false green. Same when pages
@@ -509,11 +509,12 @@ function extractRuleIdFromUrl(ruleUrl) {
 
 /**
  * Convert lint-orchestrator findings (PHPCS + PHPStan + ESLint + cspell
- * + composer + markdownlint + actionlint) into a unified test-suite-findings.json
- * payload for the lint test. Each tool's rule becomes one finding with
- * one location per file:line where it triggered.
+ * + composer + markdownlint + actionlint + editorconfig + twig + yaml
+ * + css + stylelint) into a unified test-suite-findings.json payload for
+ * the lint test. Each tool's rule becomes one finding with one location
+ * per file:line where it triggered.
  *
- * @param {object}  inputs         { phpcs, phpstan, eslint, cspell, composer, markdownlint, actionlint } (each Array).
+ * @param {object}  inputs         { phpcs, phpstan, eslint, cspell, composer, markdownlint, actionlint, editorconfig, twig, yaml, css, stylelint } (each Array).
  * @param {object}  meta           { files_scanned, duration_ms }.
  * @param {string}  outputDir      Where to write test-suite-findings.json.
  */
@@ -543,6 +544,15 @@ export function writeLintFindings(inputs, meta, outputDir) {
     ...groupComposerFindings(test, composerFindings),
     ...groupMarkdownlintFindings(test, markdownlintFindings),
     ...groupActionlintFindings(test, actionlintFindings),
+    ...groupSimpleLaneFindings(test, "editorconfig", inputs?.editorconfig || [], () => "minor"),
+    ...groupSimpleLaneFindings(test, "twig", inputs?.twig || [],
+      f => f.severity === "ERROR" ? (f.a11y ? "serious" : "moderate") : "minor"),
+    ...groupSimpleLaneFindings(test, "yaml", inputs?.yaml || [],
+      f => f.severity === "ERROR" ? "serious" : "minor"),
+    ...groupSimpleLaneFindings(test, "css", inputs?.css || [],
+      f => f.severity === "ERROR" ? "moderate" : "minor"),
+    ...groupSimpleLaneFindings(test, "stylelint", inputs?.stylelint || [],
+      f => f.severity === "ERROR" ? "moderate" : "minor"),
   ];
 
   const sevOrder = { critical: 0, serious: 1, moderate: 2, minor: 3 };
@@ -566,6 +576,11 @@ export function writeLintFindings(inputs, meta, outputDir) {
   if (Array.isArray(inputs?.composer)) tools.push("composer");
   if (Array.isArray(inputs?.markdownlint)) tools.push("markdownlint");
   if (Array.isArray(inputs?.actionlint)) tools.push("actionlint");
+  if (Array.isArray(inputs?.editorconfig)) tools.push("editorconfig");
+  if (Array.isArray(inputs?.twig)) tools.push("twig");
+  if (Array.isArray(inputs?.yaml)) tools.push("yaml");
+  if (Array.isArray(inputs?.css)) tools.push("css");
+  if (Array.isArray(inputs?.stylelint)) tools.push("stylelint");
 
   // Lanes that threw (e.g. PHPStan, composer) so downstream consumers can tell
   // a crashed lane from a clean one instead of reading an empty array as a pass.
@@ -1016,6 +1031,63 @@ function groupMarkdownlintFindings(test, mdFindings) {
   return out;
 }
 
+// Fallback headlines for rules whose messages embed per-instance values
+// (line lengths, byte counts) and would mislead as group titles.
+const SIMPLE_LANE_HEADLINES = {
+  "editorconfig:indent-style": "Wrong indent style (tabs vs spaces)",
+  "editorconfig:indentation": "Indentation is not a multiple of the configured indent size",
+  "editorconfig:max-line-length": "Line exceeds the configured maximum length",
+  "editorconfig:trailing-whitespace": "Trailing whitespace",
+  "editorconfig:end-of-line": "Wrong line endings or missing final newline",
+  "editorconfig:charset": "Wrong character encoding",
+};
+
+/**
+ * Generic grouper for the simple file lanes (editorconfig, twig, yaml,
+ * css, stylelint). Groups by rule_id; each group takes the worst
+ * severity among its members via mapSeverity.
+ */
+function groupSimpleLaneFindings(test, engine, laneFindings, mapSeverity) {
+  const sevOrder = { critical: 0, serious: 1, moderate: 2, minor: 3 };
+  const byRule = new Map();
+  for (const f of laneFindings) {
+    const ruleId = f.rule_id || engine;
+    let entry = byRule.get(ruleId);
+    if (!entry) {
+      entry = { rule_id: ruleId, message: f.message, severity: "minor", locations: [] };
+      byRule.set(ruleId, entry);
+    }
+    const sev = mapSeverity(f) || "minor";
+    if ((sevOrder[sev] ?? 9) < (sevOrder[entry.severity] ?? 9)) entry.severity = sev;
+    entry.locations.push({
+      kind: "file",
+      path: f.path || "",
+      line: f.line,
+      column: f.column,
+      occurrences: 1
+    });
+  }
+
+  const out = [];
+  for (const { rule_id, message, severity, locations } of byRule.values()) {
+    const override = getHeadlineOverride(test, `${engine}:${rule_id}`);
+    out.push({
+      id: `lint:${engine}:${rule_id}`,
+      rule_id,
+      severity: override.severity || severity,
+      impact_category: override.impact_category || "code-quality",
+      headline: override.headline || SIMPLE_LANE_HEADLINES[`${engine}:${rule_id}`] || message || rule_id,
+      description: message || "",
+      fix_hint: override.fix_hint || "",
+      wcag_criteria: [],
+      ...(override.tags?.length ? { tags: override.tags.slice() } : {}),
+      occurrences: locations.length,
+      locations
+    });
+  }
+  return out;
+}
+
 function groupActionlintFindings(test, alFindings) {
   // Group by rule_id (kind, or kind+SC code for shellcheck). Each
   // occurrence is one location entry.
@@ -1293,3 +1365,80 @@ export function writePhpunitFindings(junitXml, meta, outputDir) {
 
   return writePayloadWithReport(payload, outputDir);
 }
+
+/**
+ * Writes findings for the browser lane: one per failed spec.
+ *
+ * Browser specs cover custom-code behavior, so a failure is a regression and
+ * is always serious. The scope stat counts specs, not pages, so a site with no
+ * specs reports a clean pass rather than an incomplete run.
+ */
+export function writeBrowserFindings(specResults, outputDir, { specs_discovered, incomplete, incomplete_reason, scan } = {}) {
+  const findings = [];
+  for (const r of specResults) {
+    if (r.status === "expected" || r.status === "skipped") continue;
+    const file = String(r.file || "").replace(/^.*?(web\/)/, "$1");
+    findings.push({
+      id: `browser:${file}:${r.title}`,
+      rule_id: "browser:spec-failed",
+      severity: "serious",
+      impact_category: "uncategorized",
+      headline: `Browser spec failed: ${r.title}`,
+      description: r.error ? r.error.split("\n")[0] : "The spec did not pass.",
+      fix_hint: "Run the spec locally with `drush utest:playwright` and fix the behavior it covers.",
+      wcag_criteria: [],
+      occurrences: 1,
+      locations: [{ kind: "file", file, occurrences: 1 }],
+      rule_url: "",
+      tags: ["browser"],
+    });
+  }
+
+  const payload = {
+    schema_version: "1.0",
+    test: "browser",
+    tool: "playwright-browser",
+    surface: buildSurface(),
+    profile: {
+      key: "browser",
+      name: "Browser behavior (custom-code specs)",
+      tags: ["browser"],
+      severity_levels: ["serious"],
+    },
+    gate: { fails_build: true, severities: ["critical", "serious"] },
+    generated_at: new Date().toISOString(),
+    duration_ms: 0,
+    summary: computeSummary(findings, { files_scanned: specs_discovered ?? specResults.length }),
+    findings,
+  };
+  if (scan && Array.isArray(scan.extensions)) {
+    payload.summary.extensions_scanned = scan.extensions.length;
+    payload.summary.extensions = scan.extensions;
+    payload.summary.extensions_with_specs = scan.with_specs || {};
+    payload.summary.extensions_not_enabled = Array.isArray(scan.not_enabled) ? scan.not_enabled : [];
+  }
+  // Every spec that ran, passed or not, so the report shows what a module's
+  // specs actually covered rather than only what failed.
+  payload.summary.specs = specResults.map((r) => {
+    const file = String(r.file || "");
+    const extension = (file.match(/([^/]+)\/tests\/playwright\//) || [])[1] || "";
+    return {
+      extension,
+      file: file.replace(/^.*?(?=(?:web\/)?(?:modules|themes|profiles)\/custom\/)/, ""),
+      line: typeof r.line === "number" ? r.line : undefined,
+      title: r.title,
+      status: BROWSER_SPEC_STATUS[r.status] || "failed",
+      duration_ms: typeof r.duration_ms === "number" ? r.duration_ms : undefined,
+      note: r.note || undefined,
+    };
+  });
+  if (incomplete) {
+    payload.summary.status = "incomplete";
+    payload.summary.note = incomplete_reason || "Specs were discovered but Playwright produced no results; nothing was verified.";
+  }
+
+  return writePayloadWithReport(payload, outputDir);
+}
+
+/** Playwright test outcomes mapped to the report's three spec states. */
+const BROWSER_SPEC_STATUS = { expected: "passed", skipped: "skipped", flaky: "failed", unexpected: "failed" };
