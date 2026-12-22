@@ -16,8 +16,7 @@ on:
 
 # Least privilege for GITHUB_TOKEN: checkout reads the repo, github-script
 # posts the PR results comment and lists run artifacts for report links,
-# and push-to-pantheon / bobheadxi-deployments create and finish the
-# pr-<N> deployment records.
+# and push-to-pantheon creates and finishes the pr-<N> deployment records.
 permissions:
   contents: read
   pull-requests: write
@@ -25,9 +24,11 @@ permissions:
   actions: read
 
 env:
-  # Broadest WCAG/best-practice ruleset; the report's filter chips narrow it.
+  # Custom profile so CI tests exactly these tags: WCAG 2.0/2.1 A + AA plus
+  # best-practice rules. No AAA, no WCAG 2.2.
   # Merge gating uses A11Y_SEVERITY_LEVELS below, so findings don't block PRs.
-  A11Y_PROFILE: comprehensive
+  A11Y_PROFILE: custom
+  A11Y_CUSTOM_TAGS: wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice
   # Test both critical and serious violations
   A11Y_SEVERITY_LEVELS: critical,serious
   # axe Developer Hub project ID for dashboard links (set per-project)
@@ -48,7 +49,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code with full history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           # gitleaks scans the diff between base and head; full history
           # ensures the diff is complete on long-lived branches.
@@ -56,7 +57,7 @@ jobs:
 
       - name: Install gitleaks
         run: |
-          GITLEAKS_VERSION="8.21.2"
+          GITLEAKS_VERSION="8.30.1"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar -xz -C /tmp gitleaks
           sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
@@ -108,7 +109,7 @@ jobs:
       # retention since it is only needed while the finding is triaged.
       - name: Upload gitleaks report
         if: always() && hashFiles('gitleaks-report.json') != ''
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: gitleaks-report
           path: gitleaks-report.json
@@ -132,17 +133,28 @@ jobs:
       totals_emitted: ${{ steps.lint.outputs.lint_totals_emitted }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: tests/package-lock.json
 
+      - name: Set up PHP 8.3
+        # Match composer.json config.platform.php and Pantheon. Without this
+        # the job runs the runner image's default PHP, which changes when
+        # ubuntu-latest moves and makes PHPStan report false findings.
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+          extensions: curl, gd, intl, mbstring, pdo_sqlite, sqlite3, xml, zip
+          coverage: none
+
       - name: Cache Composer packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/composer
           key: ${{ runner.os }}-composer-${{ hashFiles('composer.lock') }}
@@ -171,11 +183,20 @@ jobs:
           cd tests
           npm ci
 
+      - name: Cache editorconfig-checker binary
+        # The wrapper downloads its binary from the GitHub API at run time and
+        # caches it under tests/bin, which a fresh checkout never has. Keyed on
+        # the lockfile so a wrapper bump fetches the matching binary.
+        uses: actions/cache@v6
+        with:
+          path: tests/bin
+          key: ${{ runner.os }}-editorconfig-checker-${{ hashFiles('tests/package-lock.json') }}
+
       - name: Cache PHPStan result cache
         # Restore PHPStan's incremental result cache so it re-analyses only
         # changed files + dependents. run_id makes the save key unique each
         # run; restore-keys pulls the most recent cache to build on.
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: tests/.cache/phpstan
           key: ${{ runner.os }}-phpstan-${{ github.run_id }}
@@ -236,7 +257,7 @@ jobs:
 
       - name: Upload lint report artifact
         if: always() && hashFiles('tests/reports/lint/**') != ''
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: lint-report
           path: tests/reports/lint/
@@ -256,17 +277,28 @@ jobs:
       failures: ${{ steps.phpunit.outputs.phpunit_failures }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: tests/package-lock.json
 
+      - name: Set up PHP 8.3
+        # Match composer.json config.platform.php and Pantheon. Without this
+        # the job runs the runner image's default PHP, which changes when
+        # ubuntu-latest moves and makes PHPStan report false findings.
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+          extensions: curl, gd, intl, mbstring, pdo_sqlite, sqlite3, xml, zip
+          coverage: none
+
       - name: Cache Composer packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/composer
           key: ${{ runner.os }}-composer-${{ hashFiles('composer.lock') }}
@@ -317,7 +349,7 @@ jobs:
 
       - name: Upload PHPUnit report artifact
         if: always() && hashFiles('tests/reports/phpunit/**') != ''
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: phpunit-report
           path: tests/reports/phpunit/
@@ -361,12 +393,12 @@ jobs:
           echo "Required Pantheon secrets present."
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: tests/package-lock.json
 
@@ -381,8 +413,19 @@ jobs:
             echo "✅ Node.js version meets requirements"
           fi
 
+      - name: Set up PHP 8.3
+        # Match composer.json config.platform.php and Pantheon. Without this
+        # the job runs the runner image's default PHP, which changes when
+        # ubuntu-latest moves and makes PHPStan report false findings.
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+          extensions: curl, gd, intl, mbstring, pdo_sqlite, sqlite3, xml, zip
+          coverage: none
+
       - name: Cache Composer packages
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/composer
           key: ${{ runner.os }}-composer-${{ hashFiles('composer.lock') }}
@@ -412,7 +455,7 @@ jobs:
 
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('tests/package-lock.json') }}
@@ -432,7 +475,7 @@ jobs:
       - name: Download lint report
         # The one repo-wide lint artifact is shared (into
         # tests/reports/lint/ for the SFTP step). Hard-fail if it's missing.
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: lint-report
           path: tests/reports/lint
@@ -440,7 +483,7 @@ jobs:
       - name: Download PHPUnit report
         # Report-only lane - don't fail accessibility if it's missing or skipped.
         continue-on-error: true
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: phpunit-report
           path: tests/reports/phpunit
@@ -450,7 +493,7 @@ jobs:
         # Don't hard-fail if the multidev can't be created (e.g. quota reached);
         # steps below are guarded on it and the run reports as incomplete.
         continue-on-error: true
-        uses: pantheon-systems/push-to-pantheon@0.9.2
+        uses: pantheon-systems/push-to-pantheon@3d790c6011304958b4b7ee18946581e7ff3bfcc1 # 0.9.7
         with:
           ssh_key: ${{ secrets.PANTHEON_SSH_KEY }}
           machine_token: ${{ secrets.PANTHEON_MACHINE_TOKEN }}
@@ -649,7 +692,7 @@ jobs:
           export BASE_URL="${MULTIDEV_URL}"
           export SITEMAP_URL="${MULTIDEV_URL}/sitemap.xml"
           export ALFA_MAX_PAGES=50
-          export A11Y_PROFILE=comprehensive
+          export A11Y_PROFILE=custom
           export A11Y_SEVERITY_LEVELS=critical,serious
           # The renderer looks for `{name}/test-suite-findings.json`; the
           # full-site spec emits `alfa-full`, so the dir must match that name.
@@ -723,7 +766,7 @@ jobs:
           export SITEMAP_URL="${MULTIDEV_URL}/sitemap.xml"
           export AXE_MAX_PAGES=50
           export AXE_API_KEY="${AXE_KEY}"
-          export A11Y_PROFILE=comprehensive
+          export A11Y_PROFILE=custom
           export A11Y_SEVERITY_LEVELS=critical,serious
           PLAYWRIGHT_REPORT_DIR="$(pwd)/reports/playwright-axe-watcher-full"
           export PLAYWRIGHT_REPORT_DIR
@@ -759,7 +802,7 @@ jobs:
           cd tests
           export BASE_URL="${MULTIDEV_URL}"
           export SITEMAP_URL="${MULTIDEV_URL}/sitemap.xml"
-          export A11Y_PROFILE=comprehensive
+          export A11Y_PROFILE=custom
           export A11Y_SEVERITY_LEVELS=critical,serious
           export AXE_MAX_PAGES=50
           AXE_OUTPUT_DIR="$(pwd)/reports/axe-full"
@@ -834,6 +877,83 @@ jobs:
           META_VIEWPORT_RESULT=$(node accessibility/utils/lane-result.js "${META_VIEWPORT_OUTPUT_DIR}")
           echo "meta_viewport_result=${META_VIEWPORT_RESULT}" >> $GITHUB_OUTPUT
           echo "Meta-viewport audit result for ${{ matrix.theme_name }} theme: ${META_VIEWPORT_RESULT}"
+
+      - name: Run browser specs for ${{ matrix.theme_name }} theme
+        id: browser_test
+        if: steps.multidev.outcome == 'success'
+        continue-on-error: true
+        run: |
+          MULTIDEV_URL="${{ steps.setvars.outputs.multidev_url }}"
+          SITE="${{ matrix.pantheon_site }}"
+          MULTIDEV="${{ steps.setvars.outputs.multidev_name }}"
+
+          echo "Running browser specs for ${{ matrix.theme_name }} theme against ${MULTIDEV_URL}"
+
+          # Playwright specs custom extensions ship under tests/playwright.
+          # Each extension may declare site settings in tests/playwright/env.yml
+          # as VAR: 'config_name:key'; they are read from the multidev.
+          cd tests
+          export BASE_URL="${MULTIDEV_URL}"
+          BROWSER_OUTPUT_DIR="$(pwd)/reports/browser"
+          export BROWSER_OUTPUT_DIR
+          export BROWSER_JSON_REPORT="${BROWSER_OUTPUT_DIR}/playwright.json"
+          mkdir -p "${BROWSER_OUTPUT_DIR}"
+
+          SPECS=$(find ../web/modules/custom ../web/themes/custom ../web/profiles/custom -path '*/tests/playwright/*' -name '*.spec.ts' -not -path '*/node_modules/*' 2>/dev/null | sort)
+
+          # Specs exercise routes and config an extension provides, so only
+          # the extensions enabled on the multidev run. If the list cannot be
+          # read, every discovered spec runs.
+          ENABLED=$(terminus drush "${SITE}.${MULTIDEV}" -- pm:list --status=enabled --type=module,theme,profile --field=name --format=list 2>/dev/null || true)
+          ALL_SPECS="${SPECS}"
+          NOT_ENABLED=""
+          if [ -n "${ENABLED}" ]; then
+            KEPT=""
+            while IFS= read -r SPEC; do
+              [ -z "${SPEC}" ] && continue
+              EXT=$(basename "$(dirname "$(dirname "$(dirname "${SPEC}")")")")
+              if printf '%s\n' "${ENABLED}" | grep -qx "${EXT}"; then
+                KEPT="${KEPT}${SPEC}"$'\n'
+              else
+                echo "Skipping ${SPEC}: ${EXT} is not enabled on this site"
+                NOT_ENABLED="${NOT_ENABLED}${EXT}"$'\n'
+              fi
+            done <<< "${SPECS}"
+            SPECS=$(printf '%s' "${KEPT}" | sort)
+            NOT_ENABLED=$(printf '%s' "${NOT_ENABLED}" | sort -u)
+          fi
+          export SPECS
+          SPEC_COUNT=$(printf '%s\n' "${SPECS}" | grep -c . || true)
+
+          # Record every custom extension scanned, which ship specs, and which
+          # were skipped as not enabled, so the report explains what ran.
+          SPECS="${ALL_SPECS}" NOT_ENABLED="${NOT_ENABLED}" node functional/browser-scan.mjs "${BROWSER_OUTPUT_DIR}"
+
+          # Both loops run in the current shell so the exports reach playwright.
+          while IFS= read -r -d '' MANIFEST; do
+            while IFS=: read -r VAR TARGET; do
+              [ -z "${VAR}" ] && continue
+              TARGET=$(echo "${TARGET}" | tr -d " '\"")
+              NAME="${TARGET%%:*}"; KEY="${TARGET#*:}"
+              VALUE=$(terminus drush "${SITE}.${MULTIDEV}" -- config:get "${NAME}" "${KEY}" --format=string 2>/dev/null || true)
+              [ -n "${VALUE}" ] && export "${VAR}=${VALUE}"
+            done < "${MANIFEST}"
+          done < <(find ../web/modules/custom ../web/themes/custom ../web/profiles/custom -path '*/tests/playwright/env.yml' -print0 2>/dev/null)
+
+          if [ "${SPEC_COUNT}" -gt 0 ]; then
+            # shellcheck disable=SC2086
+            npx playwright test --config=functional/playwright.config.ts ${SPECS} || \
+              echo "⚠️ Browser specs exited non-zero - deriving the gate from emitted findings"
+            node functional/browser-findings.mjs "${BROWSER_JSON_REPORT}" "${BROWSER_OUTPUT_DIR}" "${SPEC_COUNT}"
+          else
+            echo "No browser specs found; recording a clean pass."
+            node functional/browser-findings.mjs - "${BROWSER_OUTPUT_DIR}" 0
+          fi
+
+          # Uniform gate: a failed spec is serious, so any finding fails.
+          BROWSER_RESULT=$(node accessibility/utils/lane-result.js "${BROWSER_OUTPUT_DIR}")
+          echo "browser_result=${BROWSER_RESULT}" >> $GITHUB_OUTPUT
+          echo "Browser specs result for ${{ matrix.theme_name }} theme: ${BROWSER_RESULT}"
 
       - name: Run pa11y accessibility tests for ${{ matrix.theme_name }} theme
         id: pa11y_test
@@ -938,6 +1058,7 @@ jobs:
           AXE_FULL="${{ steps.axe_full_test.outputs.axe_full_result }}"
           REFLOW="${{ steps.reflow_test.outputs.reflow_result }}"
           META_VIEWPORT="${{ steps.meta_viewport_test.outputs.meta_viewport_result }}"
+          BROWSER="${{ steps.browser_test.outputs.browser_result }}"
           PA11Y="${{ steps.pa11y_test.outputs.pa11y_result }}"
           MULTIDEV_OUTCOME="${{ steps.multidev.outcome }}"
 
@@ -947,7 +1068,7 @@ jobs:
           # advisory findings and an allowed axe-watcher skip still pass.
           FAILED=0
           INCOMPLETE=0
-          for RESULT in "$ALFA" "$AXE_FULL" "$REFLOW" "$META_VIEWPORT" "$PA11Y"; do
+          for RESULT in "$ALFA" "$AXE_FULL" "$REFLOW" "$META_VIEWPORT" "$BROWSER" "$PA11Y"; do
             case "$RESULT" in
               failed) FAILED=1 ;;
               incomplete|"") INCOMPLETE=1 ;;
@@ -1066,6 +1187,7 @@ jobs:
                 'public://test-reports/pa11y',
                 'public://test-reports/reflow',
                 'public://test-reports/meta-viewport',
+                'public://test-reports/browser',
                 'public://test-reports/lint',
                 'public://test-reports/phpunit',
               ];
@@ -1110,6 +1232,7 @@ jobs:
             rsync_if_present "tests/reports/pa11y"                        pa11y
             rsync_if_present "tests/reports/reflow"                       reflow
             rsync_if_present "tests/reports/meta-viewport"                meta-viewport
+            rsync_if_present "tests/reports/browser"                      browser
             rsync_if_present "tests/reports/lint"                         lint
             rsync_if_present "tests/reports/phpunit"                      phpunit
           fi
@@ -1127,7 +1250,7 @@ jobs:
           fi
 
       - name: Post individual theme results comment
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         if: always()
         env:
           THEME_NAME: ${{ matrix.theme_name }}
@@ -1140,6 +1263,7 @@ jobs:
           AXE_FULL_STATUS: ${{ steps.axe_full_test.outputs.axe_full_result }}
           REFLOW_STATUS: ${{ steps.reflow_test.outputs.reflow_result }}
           META_VIEWPORT_STATUS: ${{ steps.meta_viewport_test.outputs.meta_viewport_result }}
+          BROWSER_STATUS: ${{ steps.browser_test.outputs.browser_result }}
           LINT_STATUS: ${{ needs.lint.outputs.result }}
           LINT_ERRORS: ${{ needs.lint.outputs.errors }}
           LINT_WARNINGS: ${{ needs.lint.outputs.warnings }}
@@ -1151,6 +1275,7 @@ jobs:
           STATUS_ICON: ${{ steps.summary.outputs.status_icon }}
           MULTIDEV_OUTCOME: ${{ steps.multidev.outcome }}
           A11Y_PROFILE: ${{ env.A11Y_PROFILE }}
+          A11Y_CUSTOM_TAGS: ${{ env.A11Y_CUSTOM_TAGS }}
         with:
           script: |
             const themeDisplayName = process.env.THEME_DISPLAY_NAME;
@@ -1158,7 +1283,7 @@ jobs:
             const alfaStatus = process.env.ALFA_STATUS || 'unknown';
             const overallStatus = process.env.OVERALL_STATUS || 'unknown';
             const statusIcon = process.env.STATUS_ICON || '';
-            const profile = process.env.A11Y_PROFILE || 'comprehensive';
+            const profile = process.env.A11Y_PROFILE || 'custom';
             // Reports exist only when the multidev was created (the SFTP upload
             // is gated on it); skip the links otherwise so they don't 404.
             const reportsAvailable = process.env.MULTIDEV_OUTCOME === 'success';
@@ -1167,7 +1292,7 @@ jobs:
               strict: 'WCAG 2.0 Level A, WCAG 2.1 Level A',
               standard: 'WCAG 2.0 Level A & AA, WCAG 2.1 Level A & AA',
               comprehensive: 'WCAG 2.0 & 2.1 Levels A, AA, AAA + WCAG 2.2 Levels A, AA + best-practice rules',
-              custom: 'User-defined (see A11Y_CUSTOM_TAGS)'
+              custom: `custom tags: ${process.env.A11Y_CUSTOM_TAGS}`
             };
             const profileCriteria = PROFILE_CRITERIA[profile] || `profile-defined (\`${profile}\`)`;
 
@@ -1246,6 +1371,7 @@ jobs:
               ['pa11y', process.env.PA11Y_STATUS || ''],
               ['Reflow', process.env.REFLOW_STATUS || ''],
               ['Meta-viewport', process.env.META_VIEWPORT_STATUS || ''],
+              ['Browser specs', process.env.BROWSER_STATUS || ''],
             ];
             const failedLaneNames = laneStatuses
               .filter(([, s]) => s === 'failed' || s === 'incomplete')

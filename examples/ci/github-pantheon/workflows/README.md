@@ -29,7 +29,8 @@ repo homepage.)
 
 - Runs on every PR; no manual trigger needed
 - Tests every theme defined in the workflow matrix simultaneously (this example ships a single entry; see `pr-tests.yml` for the active list)
-- WCAG 2.0/2.1 (Levels A, AA, AAA) + best-practice rules with the `comprehensive` profile; merge gating uses `critical` + `serious` severity only
+- WCAG 2.0/2.1 Levels A + AA plus best-practice rules (no AAA, no WCAG 2.2) with the `custom` profile; merge gating uses
+  `critical` + `serious` severity only
 - Multidev environments created automatically for realistic testing
 - Skip with `[skip ci]` in the commit message for non-code changes
 
@@ -43,7 +44,8 @@ The pipeline runs code-quality + accessibility checks against every theme listed
 - **Accessibility**: Siteimprove Alfa (full sitemap; rule metadata from the in-process `@siteimprove/alfa-rules` SDK; no network/API key), axe-core (local + optional axe Developer Hub when an API key is configured), pa11y, reflow (320px viewport overflow, WCAG 1.4.10), meta-viewport (zoom-blocking check, WCAG 1.4.4)
 - **Functional / Regression**: custom-module PHPUnit (Unit + Kernel), report-only
 - **Secrets scanning**: gitleaks on the PR diff
-- **WCAG coverage**: Levels A / AA / AAA + best-practice rules under the `comprehensive` profile; merge gating uses `critical` + `serious` only
+- **WCAG coverage**: WCAG 2.0/2.1 Levels A + AA plus best-practice rules (no AAA, no WCAG 2.2) under the `custom`
+  profile; merge gating uses `critical` + `serious` only
 - **Real content**: Tests against live Pantheon multidev environments with actual site content
 
 ### Pipeline Flow
@@ -118,7 +120,7 @@ Accessibility Testing - <theme_name> Theme
 
 ```markdown
 ## <status_icon> Accessibility & Code Quality Testing - <theme_display_name>
-**Accessibility profile**: `comprehensive` (covers WCAG 2.0 & 2.1 Levels A, AA, AAA + best-practice rules)
+**Accessibility profile**: `custom` - covers custom tags: wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice
 ```
 
 **Artifact names:**
@@ -131,7 +133,10 @@ accessibility-reports-<theme_name>-theme
 
 See [What Gets Tested](#what-gets-tested) for the full engine list and WCAG coverage. This section covers how the jobs are wired:
 
-- **Profile & gating**: `comprehensive` profile (set in `pr-tests.yml`); every accessibility lane (Alfa, axe-core, axe Developer Hub, pa11y, reflow, meta-viewport) gates on `critical` + `serious`; moderate and minor findings surface in the report but don't fail the run
+- **Profile & gating**: `custom` profile with the tags in `A11Y_CUSTOM_TAGS` (set in `pr-tests.yml`), so CI tests
+  exactly the rules listed there; every accessibility lane (Alfa, axe-core, axe Developer Hub, pa11y, reflow,
+  meta-viewport) gates on `critical` + `serious`; moderate and minor findings surface in the report but don't fail the
+  run
 - **Run outcomes**: each accessibility job ends `passed`, `failed` (a lane found critical or serious issues), or `incomplete` (a lane crashed, crawled 0 pages, or errored on pages mid-run). `incomplete` fails the check so it is never mistaken for a pass. Lane results come from each lane's `test-suite-findings.json` via `tests/accessibility/utils/lane-result.js`, and a per-lane summary table appears on the Actions run page
 - **Functional / Regression**: the PHPUnit job runs before accessibility and is **report-only** (never fails the build); its result appears in the PR comment, and its standalone `phpunit-report.html` is linked from the unified report
 - **Secrets scanning**: gitleaks runs as a separate job, once per PR
@@ -243,7 +248,7 @@ If a run fails with "Missing required GitHub permissions", a needed scope was re
 
 | File | Purpose | Trigger |
 | --- | --- | --- |
-| `pr-tests.yml` | Main testing pipeline: linting, PHPUnit, gitleaks, Alfa, axe, pa11y, reflow, meta-viewport, report upload | `pull_request` (opened, synchronize, reopened) |
+| `pr-tests.yml` | Main testing pipeline: linting, PHPUnit, gitleaks, Alfa, axe, pa11y, reflow, meta-viewport, browser specs, report upload | `pull_request` (opened, synchronize, reopened) |
 | `pr-cleanup-enhanced.yml` | Delete multidevs + GitHub environments | `pull_request` (closed) + `workflow_dispatch` |
 | `pr-cleanup.yml` | Dry run: preview what would be cleaned up | `workflow_dispatch` only |
 
@@ -255,7 +260,8 @@ Edit `pr-tests.yml`:
 
 ```yaml
 env:
-  A11Y_PROFILE: standard  # Options: strict, standard, comprehensive, custom
+  A11Y_PROFILE: custom  # Options: strict, standard, comprehensive, custom
+  A11Y_CUSTOM_TAGS: wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice  # custom profile only
   A11Y_SEVERITY_LEVELS: critical,serious  # Options: critical, serious, moderate, minor
 ```
 

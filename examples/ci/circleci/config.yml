@@ -5,8 +5,8 @@
 # It runs the same lanes as the full Pantheon reference
 # (examples/ci/github-pantheon/): gitleaks secrets scanning, lint, PHPUnit,
 # and the six accessibility lanes (Alfa, axe-core, optional axe Developer Hub,
-# pa11y, reflow, meta-viewport), with the same gate: critical/serious a11y
-# findings or an INCOMPLETE lane fail the job; lint and PHPUnit are
+# pa11y, reflow, meta-viewport) plus custom-code browser specs, with the same
+# gate: critical/serious findings or an INCOMPLETE lane fail the job; lint and PHPUnit are
 # report-only.
 #
 # It assumes BASE_URL already points at a REACHABLE running Drupal site.
@@ -14,7 +14,8 @@
 # Acquia, a CI-built local site, or an existing staging URL). Add your deploy
 # step where marked and set BASE_URL to the resulting URL.
 #
-# cimg/php:8.3-node provides PHP 8.3 + Node 20. Playwright also needs system
+# cimg/php:8.3-node provides PHP 8.3 + the current Node LTS; the suite needs
+# Node 22.22.2+ or 24.15+, which the first step checks. Playwright also needs system
 # libraries; `npx playwright install --with-deps` needs apt (root), hence `sudo`
 # on that step.
 #
@@ -53,7 +54,10 @@ jobs:
       BASE_URL: "https://your-reachable-site.example"
       # AXE_API_KEY: set as a project environment variable to enable the
       # optional axe Developer Hub lane; it is skipped when unset.
-      A11Y_PROFILE: comprehensive
+      # Same scope as the reference pipeline: WCAG 2.0/2.1 A + AA plus
+      # best-practice rules (no AAA, no WCAG 2.2).
+      A11Y_PROFILE: custom
+      A11Y_CUSTOM_TAGS: wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice
       A11Y_SEVERITY_LEVELS: critical,serious
     steps:
       - checkout
@@ -61,6 +65,11 @@ jobs:
       - run: composer install --no-interaction --prefer-dist
       # >>> HOST-SPECIFIC: deploy/provision the site under test here, set BASE_URL.
       # Install the suite's Node deps + Playwright browsers.
+      # Fail early on a Node version the suite does not support.
+      - run:
+          name: Check Node version
+          command: |
+            node -e "const [a,b]=process.versions.node.split('.').map(Number); if (!((a===22&&process.versions.node.localeCompare('22.22.2',undefined,{numeric:true})>=0)||a>24||(a===24&&b>=15))) { console.error('Node '+process.version+' is too old: the suite needs 22.22.2+ or 24.15+'); process.exit(1); }"
       - run: cd tests && npm ci
       - run: cd tests && sudo npx playwright install --with-deps
       # Code quality (report-only: findings never fail the job).
@@ -112,6 +121,46 @@ jobs:
             npx playwright test accessibility/meta-viewport/meta-viewport.spec.js --reporter=list || \
               echo "Meta-viewport spec exited non-zero - gate derived from findings below"
 
+            # Browser specs custom code ships under tests/playwright (Functional /
+            # Regression; a failed spec is serious). Every discovered spec runs unless
+            # ENABLED_EXTENSIONS lists the extensions enabled on the site under test
+            # (comma- or newline-separated, e.g. from `drush pm:list --status=enabled
+            # --field=name`). Settings a spec declares in tests/playwright/env.yml must be
+            # set as CI variables, since CI has no drush on the site.
+            BROWSER_OUTPUT_DIR="$(pwd)/reports/browser"
+            export BROWSER_OUTPUT_DIR
+            export BROWSER_JSON_REPORT="${BROWSER_OUTPUT_DIR}/playwright.json"
+            mkdir -p "${BROWSER_OUTPUT_DIR}"
+            ALL_SPECS=$(find ../web/modules/custom ../web/themes/custom ../web/profiles/custom -path '*/tests/playwright/*' -name '*.spec.ts' -not -path '*/node_modules/*' 2>/dev/null | sort)
+            SPECS="${ALL_SPECS}"
+            NOT_ENABLED=""
+            if [ -n "${ENABLED_EXTENSIONS:-}" ]; then
+              ENABLED=$(printf '%s' "${ENABLED_EXTENSIONS}" | tr ', ' '\n\n')
+              KEPT=""
+              while IFS= read -r SPEC; do
+                [ -z "${SPEC}" ] && continue
+                EXT=$(basename "$(dirname "$(dirname "$(dirname "${SPEC}")")")")
+                if printf '%s\n' "${ENABLED}" | grep -qx "${EXT}"; then
+                  KEPT="${KEPT}${SPEC}"$'\n'
+                else
+                  NOT_ENABLED="${NOT_ENABLED}${EXT}"$'\n'
+                fi
+              done <<< "${ALL_SPECS}"
+              SPECS=$(printf '%s' "${KEPT}" | sort)
+              NOT_ENABLED=$(printf '%s' "${NOT_ENABLED}" | sort -u)
+            fi
+            SPECS="${ALL_SPECS}" NOT_ENABLED="${NOT_ENABLED}" node functional/browser-scan.mjs "${BROWSER_OUTPUT_DIR}"
+            SPEC_COUNT=$(printf '%s\n' "${SPECS}" | grep -c . || true)
+            if [ "${SPEC_COUNT}" -gt 0 ]; then
+              # shellcheck disable=SC2086 # one argument per spec path
+              npx playwright test --config=functional/playwright.config.ts ${SPECS} || \
+                echo "Browser specs exited non-zero - gate derived from findings below"
+              node functional/browser-findings.mjs "${BROWSER_JSON_REPORT}" "${BROWSER_OUTPUT_DIR}" "${SPEC_COUNT}"
+            else
+              echo "No browser specs found; recording a clean pass."
+              node functional/browser-findings.mjs - "${BROWSER_OUTPUT_DIR}" 0
+            fi
+
             # pa11y (config generated at runtime; Chrome flags required on CI runners).
             mkdir -p reports/pa11y
             cat > .pa11yci.json <<'PA11YCFG'
@@ -152,7 +201,7 @@ jobs:
 
             # Gate: critical/serious findings or an INCOMPLETE lane fail the job.
             STATUS=0
-            for lane in alfa-full axe-full pa11y reflow meta-viewport; do
+            for lane in alfa-full axe-full pa11y reflow meta-viewport browser; do
               RESULT=$(node accessibility/utils/lane-result.js "$(pwd)/reports/${lane}")
               echo "lane ${lane}: ${RESULT}"
               case "${RESULT}" in

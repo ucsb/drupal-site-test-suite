@@ -1,6 +1,6 @@
 # CI examples
 
-CI is **optional**: a runner needs Node 20+, Playwright, and PHP 8.1+ (with
+CI is **optional**: a runner needs Node 22.22.2+ or 24.15+ (24 LTS recommended), Playwright, and PHP 8.1+ (with
 Composer) to run the lanes; no Drush is required in CI. These are starting points,
 none wired to run in this repo.
 
@@ -11,8 +11,13 @@ The suite's own steps are the same on every platform:
    --with-deps`).
 2. Run the lanes directly against a reachable `BASE_URL`: the lint orchestrator
    (`node code-quality/lint-orchestrator.js`), the Playwright a11y specs
-   (`npx playwright test accessibility/...`), and the PHPUnit runner
-   (`node tests/phpunit/run.js`).
+   (`npx playwright test accessibility/...`), the PHPUnit runner
+   (`node tests/phpunit/run.js`), and the browser specs custom code ships
+   (`npx playwright test --config=functional/playwright.config.ts <specs>`,
+   then `node functional/browser-findings.mjs`). Without drush on the site,
+   CI runs every discovered spec; set `ENABLED_EXTENSIONS` to skip the specs
+   of extensions the site does not enable, and set any values a spec declares
+   in `tests/playwright/env.yml` as CI variables.
 3. Save `tests/reports/` as a build artifact.
 
 `drush utest:*` is the LOCAL entry point (it needs a bootstrapped local Drupal);
@@ -28,8 +33,15 @@ fail the run; moderate and minor findings are advisory**. A lane that crawls 0
 pages or errors on pages is **INCOMPLETE**, not a pass. Derive each lane's
 result with `node accessibility/utils/lane-result.js <findingsDir>` (prints
 `passed` / `findings` / `failed` / `incomplete`) so incomplete runs fail the
-check instead of slipping through green. Lint and PHPUnit are report-only and
-never fail the check.
+check instead of slipping through green. The browser lane uses the same gate
+(a failed spec is serious). Lint and PHPUnit are report-only and never fail
+the check.
+
+The examples scan with `A11Y_PROFILE=custom` and
+`A11Y_CUSTOM_TAGS=wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice`: WCAG 2.0 and
+2.1 Levels A and AA plus best-practice rules. To check your CI config against
+that scope, run `UTEST_CI_WORKFLOW=<path> npx playwright test
+accessibility/meta/ci-profile-parity.spec.ts` in `tests/`.
 
 ## Provisioning the site under test is host-specific
 
@@ -66,7 +78,7 @@ jobs:
   # ... existing configure_env_vars / static_tests / deploy_to_pantheon ...
 
   utest:
-    # build-tools-ci has PHP / Composer / Terminus but NOT the Node 20 +
+    # build-tools-ci has PHP / Composer / Terminus but NOT the Node 24 +
     # Playwright browsers the a11y lanes need. Run this job on an image with both
     # PHP and Node (cimg/php:8.3-node), install the browsers, and carry
     # TERMINUS_ENV / TERMINUS_SITE from the deploy job via the workspace.

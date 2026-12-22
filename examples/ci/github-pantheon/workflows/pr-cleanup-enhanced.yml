@@ -47,7 +47,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install Pantheon CLI
         run: |
@@ -277,7 +277,7 @@ jobs:
 
       - name: Add cleanup comment to PR (if applicable)
         if: github.event_name == 'pull_request' && steps.pr_info.outputs.pr_number != ''
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const prNumber = ${{ steps.pr_info.outputs.pr_number }};
