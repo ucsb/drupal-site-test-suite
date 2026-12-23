@@ -1,78 +1,95 @@
 # Adapter: folder (no test suite; run tools directly)
 
-Audits a Drupal site's **custom code** when the `utest` test suite is **not installed**, by running the standard code-quality tools directly and normalizing their output. This is the case that makes audit a standalone capability: a site with no suite still needs its custom code evaluated.
+Audits a Drupal site's **custom code** when the site test suite is **not installed**, by running the standard tools
+directly and normalizing their output. Best-effort: coverage depends on which tools are present. Say loudly what
+couldn't run. It only reads and analyzes; it installs nothing into the site.
 
-It is **best-effort by definition**: coverage depends on which tools and configs happen to be present. Be loud about what couldn't run; a near-empty result because nothing was installed is **not** a clean bill of health. (This adapter only *reads/analyzes*; it never fixes.)
+Use it when the developer chose the direct path at the start of the run (`../SKILL.md` Step 0).
 
-## Step 1: Find the docroot and the custom scope (no `custom-paths.json` to lean on)
+## Step 1: Find the web root and the custom scope
 
-Resolve scope in this order (the same three-layer model the test suite uses):
+1. **Web root:** `web/`, `docroot/` or the repository root (look for `index.php` + `core/`).
+2. **`composer.json` → `extra.installer-paths`:** paths for `type:drupal-custom-module`, `-custom-theme`,
+   `-custom-profile` are custom; `type:drupal-module`, `-theme`, `-profile`, `-core`, `-library`, `*-asset`, contrib
+   drush are not.
+3. **Modules, themes and profiles are identified by `*.info.yml`, not by folder name.** Custom code often sits in
+   grouping folders (`modules/custom/<group>/<module>/`): the `{$name}` in an installer path can be a group, not a
+   module. Walk the custom paths and list each folder that holds a `*.info.yml` (its `type:` says module, theme or
+   profile).
+4. **Extras**, if `tests/code-quality/config/custom-paths.json` exists without the rest of the suite: use its extras
+   and `exclude` list.
+5. **Safety net:** any `*.info.yml` outside `core/`, `*/contrib/`, `vendor/`, `node_modules/`, libraries is custom
+   (for example a theme committed at `web/themes/<theme>/`). Include it and note it sits outside the installer paths.
+6. **Exclude** compiled and vendored files inside custom code: `dist/`, `build/`, `bootstrap/`, `*.min.js`,
+   `*.min.css`, any `.css` with a `.css.map` sibling (lint its `.scss`), vendored JS libraries, git-ignored files.
+7. **Owner:** label common code vs site code per `ownership-and-scope.md` (declared list, else ask once).
 
-1. **Docroot:** locate where Drupal lives; `web/`, `docroot/`, or the repo root (look for `index.php` + `core/`).
-2. **`composer.json` → `extra.installer-paths` (canonical; read first).** The mapping is authoritative:
-   - Paths bound to **`type:drupal-custom-module`**, **`type:drupal-custom-theme`**, **`type:drupal-custom-profile`** (typically `web/modules/custom/{$name}`, `web/themes/custom/{$name}`, `web/profiles/custom/{$name}`) → **custom = in scope**.
-   - Paths bound to `type:drupal-module` / `-theme` / `-profile` / `-core` / `-library`, `type:*-asset`, or contrib drush → **contrib / core / libraries = out of scope**.
-3. **`tests/code-quality/config/custom-paths.json` (overrides + extras),** when present; custom code committed outside installer-paths, plus extra surfaces (repo Markdown, `.github/workflows/**`).
-4. **`*.info.yml` autodiscovery (safety net).** Any `*.info.yml` outside `core/`, `*/contrib/`, `vendor/`, `node_modules/` is custom even if not covered above; this catches **hand-committed code outside the installer paths**, e.g. a subtheme committed directly at `web/themes/<theme>/`. Include it in scope, and surface a recommendation to relocate it to the canonical `web/themes/custom/<theme>/` (or declare it in `custom-paths.json`) so it matches `installer-paths`.
-5. **Never** scan Drupal core, `*/contrib/`, `vendor/`, `node_modules/`, or `web/libraries/` (third-party assets). Most important rule; scanning contrib produces thousands of irrelevant findings.
+**Single target:** a named module, theme or profile → resolve its folder by `*.info.yml` and run the tools only there.
+State the resolved scope before running anything.
 
-**If the caller named a single target** (a specific custom module/theme, by machine name or path), narrow scope to **just that directory** instead of all custom code; resolve its path under the custom paths above and run the tools only there. Report findings only for that target; don't scan its siblings. Default to the full custom scope only when no target was given.
+## Step 2: Detect tools (never install into the site)
 
-State the resolved scope (the module/theme/profile dirs, or the single target) before running anything.
-
-## Step 2: Detect tools (and record what's missing)
-
-For each engine, probe in order: `vendor/bin/` → `node_modules/.bin/` → global `PATH`. Record availability; a missing tool becomes an `engines_skipped` entry with a one-line install hint; never a silent gap.
+Probe `vendor/bin/` → `node_modules/.bin/` → `PATH`. Record each tool as available or skipped with the command that
+would run it.
 
 | Engine | Looks for | If missing |
 | --- | --- | --- |
-| phpcs / phpcbf | `vendor/bin/phpcs`; Drupal standard via `phpcs -i` (needs `drupal/coder`) | skip; hint: `composer require --dev drupal/coder` |
-| phpstan | `vendor/bin/phpstan` (+ `mglaman/phpstan-drupal` for Drupal awareness) | skip or run at low level; note no Drupal config |
-| drupal-check (deprecations) | `vendor/bin/drupal-check` | skip; hint: `composer require --dev mglaman/drupal-check` |
-| eslint / stylelint / htmlhint / markdownlint | `node_modules/.bin/*` | skip; hint: `npm i -D <tool>` |
-| twigcs | `vendor/bin/twigcs` | skip |
-| yaml-lint / cspell / editorconfig-checker | node or composer bin | skip |
-| actionlint | `actionlint` on PATH | skip (only matters if `.github/workflows/**` present) |
-| composer (validate + audit) | `composer` on PATH | run `composer validate` + `composer audit` |
-| **gitleaks** | `gitleaks` on PATH | **run it**: the folder path *can* cover secret scanning that `utest:lint` omits; skip with a hint if absent |
+| phpcs / phpcbf | `vendor/bin/phpcs`; standards via `phpcs -i` (`Drupal`, `DrupalPractice` from `drupal/coder`) | Skip; say `drupal/coder` is needed |
+| phpstan | `vendor/bin/phpstan`, plus `mglaman/phpstan-drupal` and `phpstan/phpstan-deprecation-rules` (often loaded through `phpstan/extension-installer`) | Skip |
+| deprecations | phpstan with `phpstan-deprecation-rules`, else `vendor/bin/drupal-check` | Skip; say deprecations were not checked |
+| eslint, stylelint, markdownlint, cspell, htmlhint | `node_modules/.bin/*` | Ask, then run with `npx --yes <tool>` (downloads to the npm cache, does not change the site). Offline or declined: skip with the command. Never `npm i` in the site |
+| twigcs | `vendor/bin/twigcs` | Skip |
+| editorconfig-checker, actionlint, shellcheck | on `PATH` | Skip (actionlint only matters with `.github/workflows/`) |
+| composer | `composer` on `PATH` | Run `composer validate`; `composer audit` needs network to `packagist.org` and, for Drupal packages, `packages.drupal.org` |
+| gitleaks | `gitleaks` on `PATH` | Run it (`--redact`): this path can cover secrets, which `utest:lint` doesn't |
 
-## Step 3: Resolve configs (site's own first, sane Drupal defaults otherwise)
+## Step 3: Configurations
 
-- Use the project's configs if present (`phpcs.xml(.dist)`, `phpstan.neon`, `eslint.config.js` / `.eslintrc*`, `.stylelintrc*`, etc.) at the repo root or a `tests/`/`config` dir.
-- Otherwise fall back to **Drupal + DrupalPractice** for phpcs (requires `drupal/coder`), and each tool's recommended Drupal preset. Don't invent stricter-than-default configs; that manufactures noise. If a tool has no usable config and no sane default, skip it (recorded) rather than guessing.
+Use the project's own configs first (`phpcs.xml(.dist)`, `phpstan.neon(.dist)`, `eslint.config.js` or older
+`.eslintrc*`, `.stylelintrc*`, `.markdownlint*`, `.cspell.json`). Without them, match the suite's defaults so results
+compare with a suite run:
 
-## Step 4: Run each available tool over the custom scope (machine-readable output)
+- phpcs: `--standard=Drupal,DrupalPractice --extensions=php,module,inc,install,test,profile,theme,info,yml`.
+- phpstan: **level 2**, with phpstan-drupal and the deprecation rules when installed. Say the level in coverage.
+- Node tools: their recommended presets. No usable config and no sane default → skip, recorded.
 
-Run read-only, scoped to Step 1's paths, preferring JSON output:
+## Step 4: Run over the scope (machine-readable output)
 
-- `phpcs --standard=<std> --report=json <scope>` · `phpstan analyse --error-format=json <scope>` · `eslint -f json <scope>` · `stylelint -f json` · `markdownlint --json` · `composer audit --format=json` · `gitleaks detect --report-format=json` · etc.
+`phpcs --report=json <scope>` · `phpstan analyse --level=2 --error-format=json <scope>` · `eslint -f json <scope>` ·
+`stylelint -f json "<scope>/**/*.scss"` · `markdownlint --json` · `composer validate` · `composer audit --format=json`
+· `gitleaks detect --no-git --source <scope> --report-format json --redact` · etc. All read-only.
 
-## Step 5: Normalize (same target as every adapter)
+## Step 5: Normalize
 
-Map each tool's native output into the finding schema (this is the direct-run path of `../reference/severity-levels.md`):
+Map native output with `../../cms-fix-reference/information/severity-levels.md` (direct-run tables):
 
-- Construct `id` deterministically: `{engine}:{rule_id}:{path}:{line}`.
-- Map native severity → `severity` via `severity-levels.md`; set `impact_category` (`security` for gitleaks/`composer audit`, else `code-quality`).
-- `locations` = `kind: file`, **repo-relative** `path` + `line`/`column`.
-- Add ours: `suite: "linting"`, `engine`, `fix` = `null`, `data_sensitivity`/`requires_auth` = `null`, `tags` default `[]`.
-- **Capture native fixability** when the tool exposes it; phpcs JSON has a per-message **`fixable`** flag (true = `phpcbf` can fix it), ESLint reports fixable rules, etc. Record it as a `tags` signal (`autofix:available` / `autofix:none`). This is **authoritative**: far better than guessing from the rule name; and the diagnostic prefers it over its heuristic table.
-- Scope-guard: drop anything that resolves under core/contrib/`vendor/`/`node_modules/`.
+- IDs in the suite's form, one finding per rule: `lint:<engine>:<rule_id>`, one location per file and line
+  (`finding-format.md` "IDs for direct tool runs").
+- `locations`: `kind: file`, repository-relative `path`, `line`, `column`.
+- `impact_category`: `security` for gitleaks and `composer audit`, else `code-quality`.
+- **Native fixability:** phpcs JSON `fixable`, ESLint `fix` objects → tag `autofix:available` or `autofix:none`.
+- `suite: "linting"`, `engine`, `fix` all `null`, `source { adapter: "folder", cms: "drupal", cms_version,
+  suite_version: null }`.
+- **Dependency advisories** (`composer audit`) point at core and contrib packages: keep them, as their own
+  "dependencies" section (tag `dependency`), not filtered out by the custom-only rule.
 
-## Step 6: Coverage (the honesty surface; matters most here)
+## Step 6: Coverage
 
-- `engines_run` = tools that actually executed.
-- `engines_skipped` = every undetected/unconfigured tool, **with its install hint**.
-- Call out that this is a **direct-run audit**: it approximates, but won't exactly match, a curated `utest:lint` run (different/looser configs), and **can't replicate the suite's bespoke checks** (the `references` library/twig-asset checks; `deprecations` unless `drupal-check` ran). Say what's approximate.
+- `engines_run`, `engines_skipped` (with the command), the phpstan level, the configs used (project or default).
+- Say this is a **direct run**: it approximates `utest:lint` but can't reproduce the suite's own checks
+  (`references`, `config`, `permissions`, its exact configs). Name them in `not_tested`.
 
 ## Step 7: Hand off
 
-Emit the `suite: "linting"` envelope and hand to the **`drupal-code-quality-diagnostic`** agent. If coverage is thin (few tools installed), recommend either installing the missing dev-deps or (better) installing the `utest` test suite for a curated, CI-equivalent run (then use the drush adapter).
+Emit the envelope and hand it to **`drupal-code-quality-diagnostic`** (or `../diagnostic.md`). If coverage is thin,
+recommend installing the suite.
 
 ## Failure modes
 
 | Symptom | Do |
 | --- | --- |
-| No custom modules/themes found | Report it; confirm the docroot/scope; don't fall back to scanning everything. |
-| phpcs present but no Drupal standard | Note `drupal/coder` missing; skip phpcs or run a generic standard with a caveat. |
-| A tool errors mid-run | Capture what it produced; mark the engine partial/errored in coverage. |
-| Almost nothing installed | Emit the little you have, but make the thin coverage unmissable; suggest installing the suite. |
+| No `*.info.yml` found in custom paths | Report it; confirm the web root; don't scan everything |
+| phpcs present, no Drupal standard | Say `drupal/coder` is missing; skip phpcs |
+| `composer audit` fails | Network to packagist or packages.drupal.org blocked: record skipped with the reason |
+| A tool errors mid-run | Keep its output; mark the engine incomplete |
+| Almost nothing installed | Emit what you have; make thin coverage unmissable |

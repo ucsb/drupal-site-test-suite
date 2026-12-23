@@ -1,64 +1,84 @@
-# Adapter: folder (no test suite; run a11y tools directly)
+# Adapter: folder (no test suite; run a11y engines directly)
 
-Audits accessibility when the `utest` test suite is **not installed**, by running a11y engines directly against the site and normalizing their output. This is the heaviest adapter: unlike linting (static code), a11y needs a **running, reachable site + a browser engine**, so it depends on more moving parts and is **best-effort**: be loud about what couldn't run.
+Audits accessibility when the site test suite is **not installed**, by running engines directly against the site and
+normalizing their output. It is best-effort: it needs a reachable site and a browser engine, and covers less than the
+suite. Say plainly what didn't run.
 
-Prefer installing the `utest` suite (curated profiles, five engines, unified report) and using the drush adapter. Use this only when that isn't available.
+Use it when the developer chose the direct path at the start of the run (`../SKILL.md` Step 0). It installs nothing
+into the site.
 
 ## Step 1: Require a reachable site
 
-A11y tests rendered pages, so you need a live `BASE_URL` (flag → `BASE_URL` env → fail). Verify it responds before doing anything. No reachable site → you cannot do a real a11y audit (see the static fallback in Step 5, which is weak). A sitemap (`/sitemap.xml`) lets you cover more than the homepage.
+Resolve `BASE_URL` (flag → env → ask) and check it responds. A `sitemap.xml` lets you cover more than a few pages.
+Local HTTPS with a private CA: Node tools need `NODE_EXTRA_CA_CERTS=<ca file>`; as a last resort for local sites only,
+the engine's ignore-HTTPS-errors option (pa11y-ci `"chromeLaunchConfig": {"ignoreHTTPSErrors": true}` in its config).
+Say which you used.
 
-## Step 2: Detect / acquire an engine
+## Step 2: Find an engine (nothing is installed into the site)
 
-Probe for a11y tooling; record availability with install hints:
-
-| Engine | Looks for | If missing |
+| Engine | Look for | If missing |
 | --- | --- | --- |
-| pa11y-ci | `node_modules/.bin/pa11y-ci` or `npx pa11y-ci` | offer `npx pa11y-ci` (downloads on first use); or hint `npm i -D pa11y-ci` |
-| axe-core CLI | `@axe-core/cli` / `npx @axe-core/cli` | offer `npx @axe-core/cli`; needs a browser |
-| playwright + axe | `node_modules/.bin/playwright` + `@axe-core/playwright` | hint to install; needs `npx playwright install` browsers |
+| pa11y-ci | `node_modules/.bin/pa11y-ci` | Ask, then `npx --yes pa11y-ci` (downloads to the npm cache, not the site) |
+| axe CLI | `node_modules/.bin/axe` | Ask, then `npx --yes @axe-core/cli`; needs a browser |
+| Playwright + axe | `node_modules/.bin/playwright` + `@axe-core/playwright` | Report skipped |
 
-You don't need all of them, one engine (pa11y-ci or axe) is enough for a baseline. Record which ran. If none can run (offline, no browser), go to the Step 5 static fallback and mark coverage accordingly.
+Never run `npm install` in the site. Offline or declined: report the engine as skipped, with the command that would
+run it. One engine is enough for a baseline.
 
-## Step 3: Pick the profile (default to the legal bar)
+## Step 3: Pick the standard (default: the legal bar)
 
-Without the suite's `a11y-profiles.js`, default to the **standard** profile (**WCAG 2.0/2.1 A + AA**, the current legal bar) by running the engine at `WCAG2AA` (pa11y `--standard WCAG2AA`; axe tags `wcag2a,wcag2aa,wcag21a,wcag21aa`). Note in coverage that no `comprehensive` (AAA/best-practice/2.2) config is in play, so aspirational findings won't appear. Let the user opt into a wider tag set if they ask.
+Default to WCAG 2.0/2.1 A + AA: pa11y `--standard WCAG2AA`; axe tags `wcag2a,wcag2aa,wcag21a,wcag21aa`. Add
+`best-practice` (axe) only if the developer asks. Record the standard in coverage.
 
 ## Step 4: Run against pages
 
-- Build a path list: the **sitemap** (cap to a sane number, e.g. 25–50, and record the cap) or an explicit list the user gives. Fall back to `/` + `/user/login` (universal Drupal routes) and record the thin coverage.
-- Run the engine per page, capturing **JSON** output (`pa11y-ci --json`, axe JSON reporter).
-- **If the caller named a single target** (a custom module/theme): the scan still crawls whole rendered pages (there is no per-component scan flag) so run it normally, then in Step 6 **keep only findings whose selector/source maps to that target's** Twig/CSS/config, and record in coverage that pages were crawled site-wide but findings were filtered to the target.
+- **Page list:** the sitemap URLs, capped (default 50; record the cap), or a list the developer gives. pa11y-ci has no
+  page-cap option: write the capped list into a temporary config (`$TMPDIR/pa11y-ci.json`, `{"urls": [...]}`). No
+  sitemap: `/`, `/user/login` and a few known routes; record thin coverage.
+- **pa11y-ci reports errors only by default.** Say "errors only" in coverage. Recommended: also run with
+  `"includeWarnings": true` and keep warnings as `moderate` + `needs-review` in a separate list (they are manual-check
+  prompts, mostly contrast; they never gate).
+- Capture JSON (`pa11y-ci --json`, axe JSON).
+- **Single target:** run normally, then keep only findings whose source traces into the target (Step 6); record that
+  pages were crawled site-wide.
 
-## Step 5: (Fallback) static template checks, clearly labeled weak
+## Step 5: Static fallback (weak, clearly labeled)
 
-If no engine/browser is available at all, do a limited **static** pass over custom Twig templates only, e.g. `<img>` without `alt`, form inputs without an associated `<label>`, missing `lang` on `html.html.twig`, `user-scalable=no` in a viewport meta. This catches a *small* subset and **cannot** see contrast, focus, reflow, or anything in the rendered DOM. Mark `coverage` `source: static-template-scan` and say plainly it is not a real a11y audit.
+If no engine can run, scan custom Twig only: `<img>` without `alt`, inputs without a `<label>`, missing `lang` in
+`html.html.twig`, `user-scalable=no` in a viewport meta. It cannot see contrast, focus, reflow or the rendered DOM.
+Set `source.adapter: "folder"` with the note `static-template-scan`, and say it is not a real accessibility audit.
 
-## Step 6: Normalize (same target as the a11y drush adapter)
+## Step 6: Normalize
 
-Map each engine's native output into the finding schema (the accessibility direct-run path of `../reference/severity-levels.md`):
+Map native output with `../../cms-fix-reference/information/severity-levels.md` (accessibility direct-run table):
 
-- `locations` = `kind: page`, `path` = URL, `selector` from the engine's node.
-- Severity from the engine's impact/type via the a11y mappings; `impact_category` by disability where derivable, else `uncategorized`.
-- **WCAG:** recover the SC from the engine's rule code (pa11y emits `WCAG2AA.…`) into `wcag_criteria`/tags, the diagnostic needs it for legal vs aspirational.
-- Add ours: `suite: "accessibility"`, `engine`, `fix` = `null`, `data_sensitivity`/`requires_auth` = `null`, `tags` default `[]`.
-- Aggregate all engines/pages into ONE envelope.
+- Locations: `kind: page`, `path` = URL path, `url`, `selector`, `selector_kind: "css"`.
+- IDs in the suite's form (`finding-format.md`): `pa11y:<code>`, `axe:<rule>`.
+- Severity from the engine (pa11y error → `serious`, warning → `moderate` + `needs-review`); `impact_category` by
+  disability when derivable.
+- WCAG: keep axe tags; pa11y codes carry the criterion. Tiering is the diagnostic's job.
+- `suite: "accessibility"`, `engine`, `fix` all `null`, `source { adapter: "folder", cms: "drupal", cms_version,
+  suite_version: null }`.
 
-## Step 7: Coverage (be very honest)
+## Step 7: Coverage (be honest)
 
-- `engines_run` + `coverage.lanes` (engine, profile≈standard, status, pages_tested, n_findings); `engines_skipped` with hints. Set a per-engine `status` (`pass`/`findings-found`/`incomplete`/`error`); if pages errored or timed out during a run, record the count and mark that engine `incomplete`, never clean.
-- Record the **profile** (standard-only here), the **page cap**, and whether this was a real engine run or the static fallback.
-- Reminder for the diagnostic/user: page-located findings still need **custom-vs-upstream attribution**, and automated coverage is partial.
+- `engines_run`, `engines_skipped` (with the command), `coverage.lanes` per engine with status and pages; an engine
+  with errored pages is `incomplete`.
+- `not_tested`: what the suite would have added and this run didn't: reflow at 320 px (1.4.10), meta-viewport zoom
+  (1.4.4), Alfa rules, the suite's browser specs, and pa11y warnings if not included.
+- The standard used, the page cap, errors-only or with warnings.
 
 ## Step 8: Hand off
 
-Emit the aggregated `suite: "accessibility"` envelope and hand to the **`drupal-accessibility-diagnostic`** agent. Recommend installing the `utest` suite for curated, multi-engine, profile-aware runs. Always carry the standing caveat: automated a11y ≠ accessible; **human testing required** (screen reader, keyboard, zoom).
+Emit the envelope and hand it to **`drupal-accessibility-diagnostic`** (or `../diagnostic.md`). Recommend installing
+the suite for profile-aware, multi-engine runs. Always add: automated checks ≠ accessible; **human testing required**.
 
 ## Failure modes
 
 | Symptom | Do |
 | --- | --- |
-| Site not reachable | Stop (or static fallback, clearly labeled). A11y needs rendered pages. |
-| No engine + no browser | Static fallback only; mark coverage as not-a-real-audit. |
-| No sitemap | Crawl `/` + a couple of known routes; record thin coverage. |
-| Engine errors on a page | Capture what you got; mark that page/engine partial. |
+| Site not reachable | Stop (or static fallback, clearly labeled) |
+| TLS errors on a local site | `NODE_EXTRA_CA_CERTS`, else ignore-HTTPS-errors for local only; say which |
+| No engine and no browser | Static fallback only; coverage says not a real audit |
+| Default pa11y-ci run shows 0 issues | Errors only: say so; offer the warnings run |
+| Engine errors on a page | Keep what you got; mark that engine `incomplete` |
