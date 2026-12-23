@@ -184,4 +184,13 @@ the terms of the [LICENSE](LICENSE).
 ## Versioning & license
 
 - Releases follow [Semantic Versioning](https://semver.org); see [`CHANGELOG.md`](CHANGELOG.md).
+  From 1.4.0 on, the version number matches the upstream test suite this repo
+  is synced from.
+- The JSON report format has its own version, separate from the suite
+  version: `schema_version` in every `test-suite-findings.json`, defined in
+  [`tests/reports/_shell/findings.schema.json`](tests/reports/_shell/findings.schema.json).
+  The current schema version is **`1.0`**. Suite 1.4.0 only adds fields, so
+  tools that read 1.0 reports keep working. A change that breaks readers
+  raises the major version; tools that read the reports should refuse a
+  major version they don't know.
 - Licensed under **GPL-2.0-or-later** (see [`LICENSE`](LICENSE)), matching the Drupal ecosystem.
