@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { writeFileSync, mkdirSync } from "fs";
-import { join, resolve, dirname } from "path";
+import { join, relative, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { fetchSitemapUrls } from "../utils/sitemap.js";
 import { writeMetaViewportFindings } from "../utils/findings-emitter.js";
@@ -16,6 +16,13 @@ import { writeMetaViewportFindings } from "../utils/findings-emitter.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PROJECT_ROOT = resolve(__dirname, "..", "..", "..");
+
+// Console output only: repo-relative form of a path so logs stay portable
+// and free of local machine prefixes. The tests keep absolute paths.
+const relPath = (p) => {
+  const rel = relative(PROJECT_ROOT, p);
+  return rel.startsWith("..") ? p : `/${rel}`;
+};
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:8888";
 const SITEMAP_URL = process.env.SITEMAP_URL || `${BASE}/sitemap.xml`;
@@ -116,11 +123,11 @@ test.describe("Meta-viewport (WCAG 2.0 SC 1.4.4) — zoom not blocked", () => {
         passed: pageResults.filter(r => !r.failed).length,
       },
     }, null, 2));
-    console.log(`meta-viewport-report.json written: ${dumpPath}`);
+    console.log(`meta-viewport-report.json written: ${relPath(dumpPath)}`);
 
     try {
       const findingsPath = writeMetaViewportFindings(pageResults, OUTPUT_DIR);
-      console.log(`test-suite-findings.json written: ${findingsPath}`);
+      console.log(`test-suite-findings.json written: ${relPath(findingsPath)}`);
     } catch (err) {
       console.warn(`Could not write test-suite-findings.json: ${err.message}`);
     }

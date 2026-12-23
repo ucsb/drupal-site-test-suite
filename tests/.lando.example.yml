@@ -1,0 +1,79 @@
+# Sample Lando configuration with everything the test suite needs to run
+# inside the app container. Copy to the project root as `.lando.yml`,
+# set the name and webroot, then `lando rebuild -y` and
+# `lando drush utest:check-config`.
+#
+# What the lanes need, and where this file provides it:
+#   - PHP 8.1+ CLI with pdo_sqlite (Kernel tests)   -> the php service image
+#   - composer dev dependencies: phpunit, phpcs,
+#     phpstan, twigcs                                -> build: composer install
+#   - Node 24 + npm                                  -> build_as_root: nodesource
+#   - tests/node_modules: eslint, cspell,
+#     markdownlint, stylelint, pa11y-ci, playwright,
+#     axe, alfa                                      -> build: npm ci
+#   - Chromium with its system libraries
+#     (Playwright lanes; pa11y downloads its own
+#     Chrome during npm ci and reuses the libraries) -> build_as_root + build
+#   - shellcheck and actionlint (workflow lint;
+#     optional, skipped when absent)                 -> build_as_root
+#   - BASE_URL and the Lando CA for TLS              -> overrides.environment
+#
+# The suite's variables are set on the app service, so no `.env` file is
+# needed. Anything secret (an AXE_API_KEY, for example) belongs in a
+# git-ignored `.env` at the project root, which Lando loads on top.
+name: my-site
+recipe: drupal10
+config:
+  webroot: web
+  # Optional: step debugging. Pair with the XDEBUG_CONFIG line below.
+  # xdebug: true
+
+services:
+  appserver:
+    type: php:8.3
+    # Root steps run first, on every `lando rebuild`.
+    build_as_root:
+      - apt-get update -y
+      - apt-get install -y curl shellcheck
+      - curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+      - apt-get install -y nodejs
+      - npx --yes playwright install-deps chromium
+      - bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) latest /usr/local/bin
+    # User steps run after the root steps, as the app user.
+    build:
+      - cd /app && composer install
+      - cd /app/tests && npm ci
+      - cd /app/tests && npx playwright install chromium
+    overrides:
+      environment:
+        # Every lane that renders the site: the Lando proxy URL, which
+        # resolves from inside the container as well.
+        BASE_URL: https://my-site.lndo.site
+        # Lando signs the proxy certificate with its own CA. Trusting that
+        # CA keeps TLS verification on and avoids Node's warning about
+        # NODE_TLS_REJECT_UNAUTHORIZED. Confirm the path with
+        # `lando ssh -c 'echo $LANDO_CA_CERT'` after the first start.
+        NODE_EXTRA_CA_CERTS: /lando/certs/LandoCA.crt
+        # Fallback if the CA file is not where expected (local only):
+        # NODE_TLS_REJECT_UNAUTHORIZED: '0'
+        # Quiet npm's "new major version available" notice. Leave npm at
+        # the version Node 24 ships; newer majors target newer Node.
+        NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+        # Optional: cap the a11y crawls while iterating locally.
+        # AXE_MAX_PAGES: '20'
+        # ALFA_MAX_PAGES: '20'
+        # Optional: restrict lanes to the custom code you are working on.
+        # UTEST_CUSTOM_MODULES: my_module
+        # Optional, with xdebug above. On Linux also add the extra_hosts
+        # entry below so the container can reach the host.
+        # PHP_IDE_CONFIG: serverName=appserver
+        # XDEBUG_CONFIG: client_host=host.docker.internal discover_client_host=false
+    # extra_hosts:
+    #   - host.docker.internal:host-gateway
+
+tooling:
+  # `lando utest lint`, `lando utest axe`, `lando utest all`, ...
+  utest:
+    service: appserver
+    description: Run a test-suite lane (drush utest:<lane>)
+    cmd: /app/vendor/bin/drush utest:$1

@@ -53,7 +53,7 @@ entirely optional. The hard requirements are:
 
 - a **reachable site URL**, typically a preview or staging deploy of the
   branch under review, and
-- the suite toolchain on the runner: Node 20+, Playwright, PHP 8.1+.
+- the suite toolchain on the runner: Node 22.22.2+ or 24.15+, Playwright, PHP 8.1+.
 
 In CI the lanes run **directly** against that URL: the lint orchestrator
 (`node code-quality/lint-orchestrator.js`), the Playwright a11y specs, and the

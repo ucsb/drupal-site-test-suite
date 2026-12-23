@@ -49,16 +49,23 @@ async function worker(queue) {
     try {
       const res = await fetch(uri, { signal: AbortSignal.timeout(15000) });
       const html = await res.text();
-      const m = html.match(/<title>([^<]+)<\/title>/i) || html.match(/<h1[^>]*>([^<]+)<\/h1>/i);
+      const m = html.match(/<title[^>]*>([^<]+)<\/title>/i) || html.match(/<h1[^>]*>([^<]+)<\/h1>/i);
       if (m) titles[ruleId] = stripTitle(m[1]);
-      else failed++;
+      else failed += 1;
     } catch {
-      failed++;
+      failed += 1;
     }
   }
 }
 const queue = [...targets];
 await Promise.all(Array.from({ length: CONCURRENCY }, () => worker(queue)));
+
+// A run where nothing resolved is a fetch/parse problem, not rule removal.
+// Bail before overwriting the committed map with an empty one.
+if (Object.keys(titles).length === 0) {
+  console.error(`All ${failed} fetches failed; leaving rule-titles.json untouched.`);
+  process.exit(1);
+}
 
 // Drift report against the existing committed map.
 let previous = {};

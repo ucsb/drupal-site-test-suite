@@ -3,7 +3,12 @@
   "title": "Test-Suite Findings",
   "description": "Stable JSON contract emitted by every test (lint, axe, alfa, pa11y, etc.) so the unified report shell and downstream agents can consume a single shape regardless of which tool produced the data.",
   "type": "object",
-  "required": ["schema_version", "test", "summary", "findings"],
+  "required": [
+    "schema_version",
+    "test",
+    "summary",
+    "findings"
+  ],
   "properties": {
     "schema_version": {
       "type": "string",
@@ -12,7 +17,20 @@
     },
     "test": {
       "type": "string",
-      "enum": ["lint", "phpunit", "axe", "axe-full", "axe-watcher", "axe-watcher-full", "alfa", "alfa-full", "pa11y", "reflow", "meta-viewport"],
+      "enum": [
+        "lint",
+        "phpunit",
+        "axe",
+        "axe-full",
+        "axe-watcher",
+        "axe-watcher-full",
+        "alfa",
+        "alfa-full",
+        "pa11y",
+        "reflow",
+        "meta-viewport",
+        "browser"
+      ],
       "description": "Which test produced this findings file."
     },
     "tool": {
@@ -22,11 +40,17 @@
     "surface": {
       "type": "object",
       "description": "Where this run executed. Lets the report banner show '[Local / upstream]' vs '[CI / multidev pr-123]' vs '[Local / site: my-site.test]'.",
-      "required": ["context"],
+      "required": [
+        "context"
+      ],
       "properties": {
         "context": {
           "type": "string",
-          "enum": ["local", "ci", "ci-multidev"],
+          "enum": [
+            "local",
+            "ci",
+            "ci-multidev"
+          ],
           "description": "Where the run executed. 'local' = developer machine (any base_url); 'ci' = repo-wide CI run with no deployed site (e.g. the lint job; base_url is the Actions run); 'ci-multidev' = CI on a preview/multidev environment."
         },
         "label": {
@@ -44,10 +68,25 @@
       "type": "object",
       "description": "Which accessibility profile was applied. Optional; lint tests omit this.",
       "properties": {
-        "key": { "type": "string", "description": "Profile preset key (strict / standard / comprehensive / custom)." },
-        "name": { "type": "string" },
-        "tags": { "type": "array", "items": { "type": "string" } },
-        "severity_levels": { "type": "array", "items": { "type": "string" } }
+        "key": {
+          "type": "string",
+          "description": "Profile preset key (strict / standard / comprehensive / custom)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "severity_levels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "generated_at": {
@@ -71,24 +110,40 @@
         },
         "severities": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "Severities that fail the build when fails_build is true."
         }
       }
     },
     "summary": {
       "type": "object",
-      "required": ["totals_by_severity"],
+      "required": [
+        "totals_by_severity"
+      ],
       "description": "Pre-computed rollups so consumers don't have to re-aggregate the findings array.",
       "properties": {
         "totals_by_severity": {
           "type": "object",
           "description": "Count of findings per severity tier.",
           "properties": {
-            "critical": { "type": "integer", "minimum": 0 },
-            "serious":  { "type": "integer", "minimum": 0 },
-            "moderate": { "type": "integer", "minimum": 0 },
-            "minor":    { "type": "integer", "minimum": 0 }
+            "critical": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "serious": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "moderate": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minor": {
+              "type": "integer",
+              "minimum": 0
+            }
           },
           "additionalProperties": false
         },
@@ -96,13 +151,34 @@
           "type": "object",
           "description": "Count of findings per user-impact category. Lint findings default to 'code-quality'; composer audit findings (CVE advisories, abandoned packages) land under 'security'.",
           "properties": {
-            "screen-reader": { "type": "integer", "minimum": 0 },
-            "keyboard":      { "type": "integer", "minimum": 0 },
-            "low-vision":    { "type": "integer", "minimum": 0 },
-            "content":       { "type": "integer", "minimum": 0 },
-            "code-quality":  { "type": "integer", "minimum": 0 },
-            "security":      { "type": "integer", "minimum": 0 },
-            "uncategorized": { "type": "integer", "minimum": 0 }
+            "screen-reader": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "keyboard": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "low-vision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "content": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "code-quality": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "security": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uncategorized": {
+              "type": "integer",
+              "minimum": 0
+            }
           },
           "additionalProperties": false
         },
@@ -123,8 +199,88 @@
         },
         "status": {
           "type": "string",
-          "enum": ["pass", "fail", "findings-found", "skipped", "incomplete", "error"],
+          "enum": [
+            "pass",
+            "fail",
+            "findings-found",
+            "skipped",
+            "incomplete",
+            "error"
+          ],
           "description": "Overall test outcome. 'fail' = blocking failures; 'findings-found' = non-blocking findings exist; 'pass' = clean; 'skipped' = test not run; 'incomplete' = did not verify everything it targeted (0 pages crawled, or some pages errored); 'error' = tool itself crashed."
+        },
+        "extensions_scanned": {
+          "type": "integer",
+          "description": "Custom extensions the lane scanned (custom-code lanes)."
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Machine names of the scanned custom extensions."
+        },
+        "extensions_with_specs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Scanned extensions that ship specs, with their spec counts."
+        },
+        "note": {
+          "type": "string",
+          "description": "Lane-specific explanation, shown with an incomplete status."
+        },
+        "specs": {
+          "type": "array",
+          "description": "Browser lane only: every spec that ran, passed or not, so the report shows what each extension's specs covered.",
+          "items": {
+            "type": "object",
+            "required": [
+              "extension",
+              "title",
+              "status"
+            ],
+            "properties": {
+              "extension": {
+                "type": "string",
+                "description": "Machine name of the custom extension that ships the spec."
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "note": {
+                "type": "string",
+                "description": "Why the spec skipped, from test.skip(condition, reason)."
+              }
+            }
+          }
+        },
+        "extensions_not_enabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Scanned extensions that ship specs but are not enabled on the site, so their specs were skipped."
         }
       }
     },
@@ -133,7 +289,11 @@
       "description": "Individual issues. May be empty if the test ran clean.",
       "items": {
         "type": "object",
-        "required": ["id", "severity", "headline"],
+        "required": [
+          "id",
+          "severity",
+          "headline"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -150,17 +310,30 @@
           },
           "severity": {
             "type": "string",
-            "enum": ["critical", "serious", "moderate", "minor"],
+            "enum": [
+              "critical",
+              "serious",
+              "moderate",
+              "minor"
+            ],
             "description": "Normalized severity tier across tools. Mapping is tool-specific and curated in rule-headlines.json when raw severities differ."
           },
           "impact_category": {
             "type": "string",
-            "enum": ["screen-reader", "keyboard", "low-vision", "content", "code-quality", "security", "uncategorized"],
+            "enum": [
+              "screen-reader",
+              "keyboard",
+              "low-vision",
+              "content",
+              "code-quality",
+              "security",
+              "uncategorized"
+            ],
             "description": "User-facing axis used for grouping in the unified shell's Issues section. 'security' covers CVE advisories and abandoned-package replacements surfaced by composer audit (and similar future scanners)."
           },
           "headline": {
             "type": "string",
-            "description": "Plain-language one-liner the site builder sees (e.g. 'Image without alt text — 4 instances'). Curated in rule-headlines.json when the tool's native message is too jargony."
+            "description": "Plain-language one-liner the site builder sees (e.g. 'Image without alt text \u2014 4 instances'). Curated in rule-headlines.json when the tool's native message is too jargony."
           },
           "description": {
             "type": "string",
@@ -172,7 +345,9 @@
           },
           "wcag_criteria": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "WCAG success criteria this finding violates (e.g. ['1.1.1', '4.1.2']). a11y tests only."
           },
           "occurrences": {
@@ -188,7 +363,10 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "enum": ["page", "file"],
+                  "enum": [
+                    "page",
+                    "file"
+                  ],
                   "description": "Whether this location is a rendered URL or a source file."
                 },
                 "path": {
@@ -223,7 +401,9 @@
           },
           "tags": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "Free-form tags for filtering (e.g. 'wai-aria', 'best-practice', 'inconclusive', 'cantTell')."
           }
         }

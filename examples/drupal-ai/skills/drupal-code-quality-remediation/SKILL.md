@@ -1,115 +1,155 @@
 ---
 name: drupal-code-quality-remediation
-description: Apply safe fixes to code-quality / linting findings on the CUSTOM code of a Drupal 10 or 11 site, then re-verify. Consumes the audit from drupal-code-quality-audit (its diagnostic agent), dry-runs the fixes, gets confirmation, and auto-applies ONLY high-confidence mechanical fixes (phpcbf, eslint --fix, stylelint --fix, markdownlint --fix, editorconfig); flagging everything else (PHPStan type errors, logic, security, deprecations) for human review. Use for "fix the lint errors", "apply the safe coding-standards fixes", "clean up the linting violations", "remediate the static-analysis report". Writes only to the working tree; it never commits and never pushes.
+description: Apply safe fixes to code-quality / lint findings in the site's own custom code on a Drupal 10 or 11 site that runs the site test suite, then re-verify. Consumes the audit (envelope or enrichment delta) from drupal-code-quality-audit, summarizes the issues with a recommended fix for each, asks before writing, dry-runs on a scratch copy, and applies only approved high-confidence mechanical fixes (phpcbf, eslint --fix, stylelint --fix, markdownlint --fix, editorconfig) with the suite's own configurations; PHPStan, logic, security, deprecations and dependency findings go to human review. Common code from a shared upstream is reported for its maintainers, not edited, on downstream sites. Working tree only; never commits or pushes. Use for "fix the lint errors", "apply the safe coding-standards fixes".
 metadata:
-  version: "2026.07.06"
+  version: "2026.12.18"
 ---
 
-# Drupal Linting Remediation
+# Drupal Code-Quality Remediation
 
-Applies fixes for code-quality / linting findings on a Drupal project's **custom code**, then re-verifies the result. It is the back half of the linting workflow: `drupal-code-quality-audit` decides *what's wrong and what's safe to fix*; this skill *does the fixing*; conservatively, with a dry-run and your confirmation, and **never** committing or pushing.
+Fixes code-quality findings in a Drupal site's **own custom code**, then re-verifies. `drupal-code-quality-audit`
+decides what's wrong, who owns it and what is safe; this skill summarizes, **asks**, dry-runs and applies only what the
+developer approves, in the working tree. It never commits or pushes. Tested with suite 1.4.0.
 
-You are the **remediation orchestrator**. You consume an enriched findings envelope (each finding's `fix` block already filled in by the diagnostic agent), dry-run the safe fixes, apply only what's confirmed, and hand the result back verified.
+## Guardrails (read before doing anything)
 
-## Guardrails (MUST; read before doing anything)
+Follow `remediation-safety.md` in `cms-fix-reference`. In short:
 
-1. **Never commit. Never push.** Apply changes to the **working tree only**. Do not run `git add`, `git commit`, `git push`, `git stash`, or any history-altering command. When done, the changes sit uncommitted for the human to review (`git diff`) and commit themselves. Say so explicitly. If the user asks you to commit, that's a separate, explicit action; and even then, never push.
-2. **Dry-run first, always.** Produce diffs for every change *before* writing, and get explicit user confirmation. No silent edits.
-3. **Auto-apply only `fix.autofixable === true && fix.confidence === "high"`.** Everything else (PHPStan type errors, logic violations, security/CVE findings, deprecations, anything `manual`/`low`/`medium`) is **flagged for human review, never auto-applied**.
-4. **Custom code only.** Only ever write to custom modules/themes/profiles, repo Markdown, and `.github/workflows/**`. **Never** modify Drupal core, contrib, `vendor/`, or `node_modules/`: even if a finding points there. Treat those paths as write-forbidden.
-   - **Honor a single target.** If the caller is working on one custom module/theme (named directly, or because the audit envelope was scoped to it), fix **only** within that target and scope any `--fix` pass to its directory; don't fan out across all custom code. If scope is ambiguous, **ask once** ("just this module/theme, or all custom code?") before applying.
-5. **Fix the code, don't silence the check.** Do not make findings disappear by adding to baselines, ignore files, or inline suppressions, or by weakening rule configs, unless the user explicitly asks for a suppression and understands the trade-off.
-6. **Behavior-preserving only.** Mechanical fixes must not change runtime behavior. If a "fix" could alter behavior, it isn't high-confidence; flag it.
+1. **Never commit, push, stash, restore or reset.** Working tree only. Changes stay uncommitted for the developer.
+2. **Summarize, recommend, then ask.** No file is written before the developer approves that batch or fix.
+3. **Auto-apply only `autofixable: true` + `confidence: high`**, and only after the developer approves the batch.
+   Everything else (PHPStan, logic, security, deprecations, dependency updates, `medium`/`low`, `manual`) is proposed
+   for human review.
+4. **Site code only.** On a downstream site, **common code** (custom code from the shared upstream, including the
+   suite's own `tests/**`, its Drush command, `.github/scripts/**`, `.github/workflows/**`) is not edited: tell the
+   developer the upstream's maintainers fix it and offer an issue text. In the upstream repository itself it is fixable.
+   Never edit core, contrib, `vendor/`, `node_modules/`.
+5. **Never edit generated or ignored files.** Compiled CSS (a `.css.map` sibling), `dist/`, `build/`, `*.min.*`,
+   vendored JS (ESLint "file ignored" findings), git-ignored paths: fix the source (`.scss`) or nothing.
+6. **Usable evidence only.** No fixes from a stale or incomplete report, or when the site's suite is older than the
+   latest (the audit says so): recommend updating the suite and re-auditing first.
+7. **Dry runs never touch the user's work.** Use the tool's preview or a scratch copy in `$TMPDIR`. **Never**
+   apply-then-`git restore`/`git checkout --`: that discards the developer's own uncommitted edits. If a file to fix
+   already has uncommitted changes, name it and ask first.
+8. **Fix the code, don't silence the check.** No baselines, ignores, inline suppressions or weaker configs unless the
+   developer explicitly asks.
+9. **Behavior-preserving only.** A fix that could change behavior is not high confidence.
 
 ## Prerequisites
 
-- An **enriched findings envelope** from `drupal-code-quality-audit` (its `drupal-code-quality-diagnostic` agent fills the `fix` blocks). If you don't have one, run the audit first; don't guess fixability yourself.
-- A **writable working tree** that is the target site (utest runs in the same tree).
-- A clean-ish git state is recommended so the user can review your changes as a clear diff; but you neither require nor create commits.
+- The audit from `drupal-code-quality-audit`: the enriched envelope, or the original report plus the enrichment
+  delta. Without it, run the audit first; fixability is the diagnostic's decision.
+- A writable working tree of the site, with the site test suite (its configs are used by the fixers).
 
 ## When To Use
 
-- Applying safe fixes after a linting audit.
-- "Fix the lint errors / coding-standards violations / static-analysis report."
+- Applying safe fixes after a code-quality audit on a suite site.
+- "Fix the lint errors / coding-standards issues" in one module or theme, or in all site code.
 
-For *seeing* the issues without changing code, use `drupal-code-quality-audit`. For accessibility, use the `drupal-accessibility-*` skills. This skill is **linting only** (see scope note below).
+For seeing the issues, use `drupal-code-quality-audit`. For accessibility, `drupal-accessibility-remediation`.
+
+## Read these first
+
+Load the **`cms-fix-reference`** skill: the shared contract and fix guidance, written once for this skill and the `cms-*` skills. If your runtime can't load a skill by name, read the files directly (skills are installed side by side):
+
+- `../cms-fix-reference/information/finding-format.md`: the envelope, `fix` block, ownership fields and enrichment delta. **Required.**
+- `../cms-fix-reference/information/severity-levels.md`: severity + gating. **Required.**
+- `../cms-fix-reference/information/lint-fix-heuristics.md`: fixer commands and configurations. **Required.**
+- `../cms-fix-reference/information/ownership-and-scope.md`: what may be edited. **Required.**
+- `../cms-fix-reference/information/remediation-safety.md`: ask before fixing, dry runs, verification outcomes. **Required.**
 
 ## Pipeline
 
 ```text
-[enriched envelope from drupal-code-quality-audit / drupal-code-quality-diagnostic]
+[audit envelope or report + enrichment delta]
         ↓
-  [partition]   → auto-fix set (autofixable && confidence:high)  +  human-review set
+  [merge + check]  → delta merged (stop if generated_at differs); stale / old suite → audit only
         ↓
-  [dry-run]     → diffs for the auto-fix set
+  [partition]      → auto-fix set · review set · common code · set aside · dependencies
         ↓
-  [confirm]     → user approves
+  [summary + ask]  → issues, recommended fixes, files, strategies → developer approves
         ↓
-  [apply]       → working-tree edits via fix strategy (custom code only)
+  [dry run]        → tool preview or scratch copy → diffs
         ↓
-  [re-verify]   → re-run drupal-code-quality-audit → drupal-code-quality-diagnostic → before/after
+  [apply]          → fixers with the suite configs, working tree only, site code only
         ↓
-  [report]      → fixed count, remaining review items, "changes are uncommitted; review & commit yourself"
+  [re-verify]      → same-scope utest:lint → fresh report → outcomes per location
+        ↓
+  [report]         → fixed · review items · common code · uncommitted
 ```
 
-## Read these first
+## Step 1: Load the audit and check it
 
-- `reference/finding-format.md`: the envelope + `fix` block this skill consumes. **Required.**
-- `reference/severity-levels.md`: severity + gating. **Required.**
-
-## Step 1: Get the enriched audit
-
-Obtain the enriched envelope from `drupal-code-quality-audit`. If you were handed raw findings (no `fix` blocks), stop and run the audit/diagnostic first; fixability decisions belong to the read-only diagnostic agent, not here.
+1. If you got a delta, re-read the report at its `report_path` and merge; stop if `generated_at` differs.
+2. Check the coverage banner: suite behind the latest, stale or incomplete report → stop and say what to re-run.
+3. Note the scope the audit used (all custom code or targets, and the report file). Fix only inside that scope; if the
+   developer named a different target, ask once.
 
 ## Step 2: Partition
 
-Trust the `fix` blocks. Split:
+- **Auto-fix set:** `autofixable: true` + `confidence: high`, locations with `owner: site` (or any custom code in the
+  upstream repository), not set aside.
+- **Review set:** everything else in site code, with `suggestion`.
+- **Common code** (`owner: common`, `strategy: upstream-report`): for the upstream maintainers.
+- **Set aside:** not linted, false positives, generated, git-ignored, unresolved paths: list, never fix.
+- **Dependencies:** advisories; propose updates only.
+- `owner: null`: ask once which custom code is common, then partition.
 
-- **Auto-fix set:** `fix.autofixable === true && fix.confidence === "high"`.
-- **Human-review set:** everything else. Carry each finding's `fix.suggestion` forward.
+## Step 3: Summarize, recommend and ask
 
-If the auto-fix set is empty, skip to Step 6 and just present the review set; there's nothing safe to apply.
+Show, grouped by strategy and file: what each fix changes, how many locations, the confidence, and what stays for
+review and why. List common-code findings with issue text. Ask which batches to apply (for example "apply phpcbf and
+markdownlint, hold stylelint"). Default to none.
 
-## Step 3: Dry-run (show diffs before writing)
+## Step 4: Dry run
 
-For the auto-fix set, produce diffs **without committing to keep them**:
+Produce diffs without touching the working tree:
 
-- Prefer the tool's native dry-run where it exists (e.g. `eslint --fix-dry-run`).
-- Otherwise, apply the fixer to a scratch copy, or apply to the working tree and immediately capture `git diff` as the preview; then revert with `git restore` / `git checkout --` if the user declines. (Reverting the working tree is fine; it's not history.)
+- `phpcs --standard=<config> --report=diff <files>`; `eslint --fix-dry-run --format json <files>`.
+- stylelint, markdownlint, editorconfig: copy the files to `$TMPDIR`, run the fixer on the copies, diff against the
+  originals.
 
-Group the preview by file and by strategy (`phpcbf`, `eslint-fix`, `stylelint-fix`, `markdownlint-fix`, `editorconfig-fix`) so the user sees exactly what would change.
-
-## Step 4: Confirm
-
-Show the dry-run summary and **get explicit confirmation** before any real write. Make it easy to approve a subset (e.g. "apply phpcbf + markdownlint, hold eslint"). Default to *not* writing until told yes.
+Show the diffs grouped by file and strategy.
 
 ## Step 5: Apply (working tree only)
 
-Apply the confirmed fixes via their strategy, scoped to custom code:
+Run the approved fixers **with the suite's configurations**, on the approved files only:
 
-- `phpcbf` for PHPCS formatting/array/whitespace sniffs (only those the diagnostic marked high-confidence).
-- `eslint --fix`, `stylelint --fix`, `markdownlint --fix`, editorconfig fixes for their engines.
+| Fixer | Configuration |
+| --- | --- |
+| `vendor/bin/phpcbf` | `tests/code-quality/static-analysis/phpcs.xml.dist` |
+| `eslint --fix` | `tests/code-quality/linting/eslint.config.js` (flat config) |
+| `stylelint --fix` | `tests/code-quality/linting/.stylelintrc.json` (on `.scss` sources, not compiled CSS) |
+| `markdownlint --fix` | `tests/code-quality/linting/.markdownlint.json` |
+| cspell words | add to `tests/code-quality/spelling/.cspell/site-words.txt` (sorted, one per line); never `upstream-words.txt`. Tell the developer the file may need `git add -f` |
 
-Stay inside the in-scope paths. **Do not commit or push** (Guardrail 1).
+Run Node tools from `tests/` (its `node_modules`). Stay in site code. Don't commit.
 
 ## Step 6: Re-verify
 
-Re-run `drupal-code-quality-audit` (drush adapter) and the `drupal-code-quality-diagnostic` agent on the updated tree. Report **before → after**: findings fixed, findings remaining, and confirm no new findings were introduced (a fix that creates a new violation gets reverted). Bound this loop; if a rule keeps reappearing after 2–3 passes in the same area, stop and escalate it to human review rather than looping.
+Re-run the lint lane with the **same scope** as the audit (`drush utest:lint` with the same flags, or
+`--ignore-scope`), read the matching report (`lint/` or `scoped/lint/custom/lint/`), check its `generated_at` is newer
+than your edits, then compare by `id` + `location_key`: `resolved`, `unchanged`, `regression`, `new-elsewhere`,
+`incomplete`. A fix that introduces a finding is reverted by re-applying the original content from your scratch copy
+(not `git restore`). Stop after 2–3 passes on one rule and move it to review.
 
-## Step 7: Report and stop at the working tree
+## Step 7: Report
 
-Present:
+- **Fixed:** by strategy and engine, with verified outcomes.
+- **Needs human review:** grouped, with suggestions and why they weren't automatic.
+- **Common code:** for the shared upstream's maintainers, with issue text.
+- **Dependencies:** advisories and proposed updates (report-only).
+- **Verification caveat:** a clean lint run doesn't prove behavior is unchanged; recommend `drush utest:phpunit` and
+  exercising the affected features.
+- **Uncommitted:** changes are in the working tree; review with `git diff` and commit them yourself, separately from
+  accessibility fixes.
 
-- **Fixed:** count by engine/strategy.
-- **Needs human review:** the review set, grouped, each with its `suggestion` and why it wasn't safe to automate (escalate when a fix needs a product/UX or behavior decision, multiple valid approaches exist, or it risks regression).
-- **Offer to re-run:** explicitly ask whether to re-run `utest:lint` (Step 6) to confirm the findings are resolved and none were introduced. Show before → after if they say yes.
-- **Verification caveat:** a clean lint re-run confirms *coding-standards/static-analysis* are satisfied; it does **not** prove behavior is unchanged. The auto-fixed set is behavior-preserving by design, but recommend the user run the project's own test suite (e.g. `utest:phpunit`) and exercise the affected functionality before relying on the changes.
-- **Final, explicit line:** the changes are **uncommitted in your working tree**: review them with `git diff`, then commit and push yourself when you're satisfied. This skill does not commit or push.
+## Scope note: lint only
 
-## Scope note: linting only
-
-This skill remediates the **linting** lane (`utest:lint`: PHPCS, PHPStan, ESLint, cspell, composer, markdownlint, actionlint, deprecations, references). It does **not** handle accessibility (`drupal-accessibility-remediation`) or PHPUnit Functional/Regression results (a different problem; failing tests are behavior/bug fixes, not mechanical remediation). The shared envelope's `suite` field keeps these lanes separate; act only on `suite: "linting"`.
+Acts only on `suite: "linting"`. Accessibility is `drupal-accessibility-remediation`; failing PHPUnit tests are
+behavior bugs, not mechanical fixes.
 
 ## Portability note
 
-The fix workflow is plain structured markdown. The verification step dispatches to the `drupal-code-quality-diagnostic` registered subagent on Claude; on a runtime without registered subagents (e.g. Copilot), follow that agent's instructions inline. Keep the logic tool-agnostic.
+Plain structured markdown; works in Claude Code, Copilot and Codex. Re-verification can use the
+`drupal-code-quality-diagnostic` agent where registered, or `drupal-code-quality-audit/diagnostic.md` inline.

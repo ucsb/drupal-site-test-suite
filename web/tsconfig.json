@@ -1,0 +1,5 @@
+{
+  "//": "Pointer only: the settings live in tests/tsconfig.specs.json. This file exists here because an editor applies only an ancestor tsconfig to the specs under custom code.",
+  "extends": "../tests/tsconfig.specs.json",
+  "include": ["modules/custom/**/tests/playwright/**/*.ts", "themes/custom/**/tests/playwright/**/*.ts", "profiles/custom/**/tests/playwright/**/*.ts"]
+}

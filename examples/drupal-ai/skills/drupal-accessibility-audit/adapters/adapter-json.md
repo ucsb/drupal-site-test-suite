@@ -1,45 +1,56 @@
-# Adapter: json (existing a11y report file)
+# Adapter: json (existing a11y report files)
 
-Ingests **existing** accessibility report JSON; no drush, no running lanes, no live site. Use when the user hands you a11y findings from CI (a pipeline artifact) or a path/URL to one, or has already run the lanes and wants them triaged.
+Ingests **existing** accessibility report JSON: no drush, no lane runs. Use it when the user gives findings from CI
+(a pipeline artifact), a path or URL, or lanes that already ran. Produces **one aggregated** envelope; expect several
+files and merge them.
 
-Like the a11y drush adapter, this produces **one aggregated** envelope; a11y is one file per engine, so expect several and merge them.
+## Step 1: Locate the reports
 
-## Step 1: Locate the report(s)
+Accept a file, URL or directory. Layouts:
 
-Accept a **file**, **URL**, or **directory**. A11y CI artifacts usually contain several `…/test-reports/<lane>/test-suite-findings.json` files (`axe-full`, `alfa-full`, `pa11y`, `reflow`, `meta-viewport`). Read every a11y lane you find and record which.
+- Local site: `…/test-reports/<lane>/test-suite-findings.json` (`axe-full`, `alfa-full`, `pa11y`, `reflow`,
+  `meta-viewport`). A scoped browser run sits under `test-reports/scoped/browser/custom/browser/`.
+- CI artifacts: the suite's workflow uploads `tests/reports/<lane>/`. Check the artifact names in the downloaded
+  folder rather than assuming them.
+
+Read every a11y lane you find and record which were present and which were missing.
 
 ## Step 2: Detect the format
 
-1. **Our v1.0 envelope** (`test-suite-findings.json`); pass-through; version-gate on `schema_version` major (`1`).
-2. **Raw engine JSON**: a native axe-core, pa11y-ci, or Alfa result file (not yet normalized). Map it via `../reference/severity-levels.md` (the accessibility per-engine mappings): each violation/issue → a finding; a `page` location from the URL + the engine's node/`selector`; `impact` → severity; carry WCAG tags. Pass unknown engines through best-effort.
+1. **Suite envelope** (`test-suite-findings.json`): pass-through; version-gate on `schema_version` major (`1`).
+2. **Raw engine JSON** (axe-core, pa11y-ci, Alfa output): map it with `../../cms-fix-reference/information/severity-levels.md`
+   (accessibility direct-run table): each violation or issue → a finding with a `page` location; keep the engine's
+   WCAG tags. pa11y `warning` → `moderate` + `needs-review`. Build IDs as `finding-format.md` describes.
+3. A raw `pa11y-report.json` next to a suite pa11y file: use it only to recover each issue's `type`.
 
-## Step 3: Aggregate + normalize (same target as the drush adapter)
+## Step 3: Aggregate and normalize
 
-Merge all lanes into ONE envelope, `suite: "accessibility"`:
+Same target as the drush adapter (`adapter-drush.md` Step 5): one envelope, `suite: "accessibility"`, ground-truth
+fields verbatim, `engine` from `tool`, `fix` all `null`, locations normalized (`url` → `page`, XPath marked), per-lane
+coverage. Read the suite version from the envelope's context if the user can give it (the site's `tests/package.json`
+or the CI run); otherwise say it is unknown and apply the most cautious version notes (tier Alfa per finding).
 
-- Copy ground-truth fields verbatim (v1.0), or map raw output. Add ours: `suite`, `engine` (from `tool`), `fix` = `null`, `data_sensitivity`/`requires_auth` = `null`, `tags` default `[]`.
-- `locations` stay `kind: "page"` (URL + `selector`); pass through; don't convert to file paths.
-- **WCAG enrichment:** when `wcag_criteria` is empty, recover the SC from `rule_id` (pa11y encodes it, e.g. `WCAG2AA.…2_4_1` → `2.4.1`) and the lane's `profile.tags`: the diagnostic needs this to classify legal vs aspirational.
-- Re-aggregate `summary` totals across lanes.
+## Step 4: Coverage
 
-## Step 4: Build `coverage` honestly (the a11y false-clean traps still apply, even from a file)
-
-A static report is only as honest as what it contains, and a11y is full of traps:
-
-- `coverage.lanes` = per-lane `{ engine, profile_key, status, pages_tested, pages_errored, n_findings }` from each file. Pass `summary.status` and `summary.pages_errored` through verbatim; a lane with `status: incomplete`/`error` (or `pages_errored > 0`) is never a clean pass.
-- **Which profile?** Read each lane's `profile.key`. If the report ran `standard`, that's the legal bar; if `comprehensive`, the diagnostic splits legal vs aspirational. If a report carries no profile (pa11y), note it.
-- **Partial coverage:** low `pages_tested` (capped crawl / thin sitemap) = partial. **Alfa** files only cover critical/serious. Missing lanes = unknown, not clean. Surface all of this.
+- **Freshness:** surface each lane's `generated_at`. A report older than the code under review is incomplete for that
+  code; say so and offer a fresh run.
+- **Lane status:** a lane missing from the files is unknown, not clean. If the CI run log or `index.html` shows a lane
+  INCOMPLETE without a file, record it.
+- **Profiles:** read each lane's `profile.key` and `tags`; pa11y has none (read the standard from its rule prefix).
+  Suite CI runs `custom` (A/AA 2.0/2.1 + best practice).
+- **Severity:** lanes report all severities; `profile.severity_levels` is the gate set.
+- **Partial:** per-lane `pages_tested`; capped crawls (`--max-pages` default 50).
 
 ## Step 5: Hand off
 
-Emit the aggregated envelope and hand to the **`drupal-accessibility-diagnostic`** agent. Flag stale/partial reports, the user may want a fresh run (the drush adapter) for current pages.
+Emit the envelope and hand it to **`drupal-accessibility-diagnostic`** (or `../diagnostic.md`).
 
 ## Failure modes
 
 | Symptom | Do |
 | --- | --- |
-| Path/URL not found | Stop; report what you looked for. |
-| JSON won't parse | Report the error; don't fabricate. |
-| `schema_version` major unknown | Refuse that file; report the version. |
-| Only one lane's file present | Normalize it, but scope `coverage` to that lane; don't imply full a11y coverage. |
-| No profile info anywhere | Note it; the diagnostic can still classify from WCAG levels in `rule_id`, with lower confidence. |
+| Path or URL not found | Stop; say what you looked for |
+| JSON won't parse | Report the error; don't fabricate |
+| `schema_version` major unknown | Refuse that file; report the version |
+| Only one lane present | Normalize it; scope coverage to that lane |
+| Suite version unknown and Alfa holds AAA or 2.2 findings under `standard` | Treat as a pre-1.4.0 report: tier per finding |

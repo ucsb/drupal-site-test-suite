@@ -1,6 +1,6 @@
 /**
  * Accessibility Testing Profiles Configuration
- * 
+ *
  * This file defines testing profiles that work across both Siteimprove Alfa
  * and axe-core/axe Developer Hub frameworks. Each profile includes framework-specific
  * configurations to account for differences in rule engines and capabilities.
@@ -10,13 +10,13 @@ const TESTING_PROFILES = {
   strict: {
     name: 'Strict Mode (WCAG Level A only)',
     description: 'Only WCAG 2.0/2.1 Level A compliance rules with all severity levels - most restrictive rule set',
-    
+
     // Shared configuration for both frameworks
     shared: {
       tags: ['wcag2a', 'wcag21a'],
       severity: ['critical', 'serious', 'moderate', 'minor']
     },
-    
+
     // axe-core specific configuration
     axe: {
       tags: ['wcag2a', 'wcag21a'],
@@ -28,7 +28,7 @@ const TESTING_PROFILES = {
         }
       }
     },
-    
+
     // Siteimprove Alfa specific configuration
     alfa: {
       tags: ['wcag2a', 'wcag21a'],
@@ -43,12 +43,12 @@ const TESTING_PROFILES = {
   standard: {
     name: 'Standard Mode (WCAG Level A + AA)',
     description: 'WCAG 2.0/2.1 Level A and AA compliance rules with all severity levels - balanced testing',
-    
+
     shared: {
       tags: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
       severity: ['critical', 'serious', 'moderate', 'minor']
     },
-    
+
     axe: {
       tags: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
       severity: ['critical', 'serious', 'moderate', 'minor'],
@@ -59,7 +59,7 @@ const TESTING_PROFILES = {
         }
       }
     },
-    
+
     alfa: {
       tags: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
       options: {
@@ -123,12 +123,12 @@ const TESTING_PROFILES = {
   custom: {
     name: 'Custom Mode (User-defined)',
     description: 'User-defined rule combinations via environment variables with all severity levels',
-    
+
     shared: {
       tags: [], // Populated from environment variables
       severity: ['critical', 'serious', 'moderate', 'minor']
     },
-    
+
     axe: {
       tags: [],
       severity: ['critical', 'serious', 'moderate', 'minor'],
@@ -139,7 +139,7 @@ const TESTING_PROFILES = {
         }
       }
     },
-    
+
     alfa: {
       tags: [],
       options: {
@@ -153,22 +153,22 @@ const TESTING_PROFILES = {
 
 /**
  * Get accessibility configuration for a specific framework
- * 
+ *
  * @param {string} framework - 'axe', 'alfa', or 'shared'
  * @returns {object} Configuration object for the specified framework
  */
 function getAccessibilityConfig(framework = 'shared', profileOverride = null) {
   // Default to comprehensive mode (test all levels)
   const profile = profileOverride || process.env.A11Y_PROFILE || 'comprehensive';
-  
+
   if (!TESTING_PROFILES[profile]) {
     console.warn(`Unknown accessibility profile: ${profile}. Using 'comprehensive' instead.`);
     return getAccessibilityConfig(framework, 'comprehensive');
   }
-  
+
   const baseConfig = TESTING_PROFILES[profile];
   let config;
-  
+
   // Get framework-specific configuration
   if (framework === 'axe') {
     config = { ...baseConfig.axe };
@@ -177,21 +177,21 @@ function getAccessibilityConfig(framework = 'shared', profileOverride = null) {
   } else {
     config = { ...baseConfig.shared };
   }
-  
+
   // Handle custom profile with environment variables
   if (profile === 'custom') {
     const customTags = (process.env.A11Y_CUSTOM_TAGS || 'wcag2a,wcag2aa,wcag21a,wcag21aa')
       .split(',')
       .map(t => t.trim())
       .filter(t => t.length > 0);
-    
+
     config.tags = customTags;
-    
+
     if (framework === 'axe' && config.options && config.options.runOnly) {
       config.options.runOnly.values = customTags;
     }
   }
-  
+
   // Allow override of severity levels
   if (process.env.A11Y_SEVERITY_LEVELS) {
     config.severity = process.env.A11Y_SEVERITY_LEVELS
@@ -199,26 +199,26 @@ function getAccessibilityConfig(framework = 'shared', profileOverride = null) {
       .map(s => s.trim())
       .filter(s => s.length > 0);
   }
-  
+
   return config;
 }
 
 /**
  * Get profile information for display/logging
- * 
+ *
  * @param {string} profileName - Profile name to get info for
  * @returns {object} Profile information
  */
 function getProfileInfo(profileName = null) {
   const profile = profileName || process.env.A11Y_PROFILE || 'comprehensive';
-  
+
   if (!TESTING_PROFILES[profile]) {
     return {
       name: 'Unknown Profile',
       description: 'Profile not found'
     };
   }
-  
+
   return {
     name: TESTING_PROFILES[profile].name,
     description: TESTING_PROFILES[profile].description,
@@ -228,7 +228,7 @@ function getProfileInfo(profileName = null) {
 
 /**
  * List all available profiles
- * 
+ *
  * @returns {array} Array of profile information objects
  */
 function listProfiles() {

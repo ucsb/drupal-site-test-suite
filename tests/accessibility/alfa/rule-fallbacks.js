@@ -178,7 +178,7 @@ function getFixRecommendations(ruleId, category) {
 
 // ─── Code Examples ───────────────────────────────────────────────────────────
 
-function getCodeExamples(ruleId, category) {
+function getCodeExamples(ruleId, _category) {
   const examples = {
     'SIA-R2': { bad: '<img src="chart.png">', good: '<img src="chart.png" alt="Sales increased 25% from Q1 to Q2">' },
     'SIA-R4': { bad: '<a href="/article1">Read more</a>', good: '<a href="/article1">Read more about accessibility testing</a>' },
@@ -217,7 +217,7 @@ export function getSeverityColor(severity) {
   return colors[severity] || colors.moderate;
 }
 
-export function getCategoryIcon(category) {
+export function getCategoryIcon(_category) {
   // Category icon disabled — drush console output keeps only ✅ / ❌ / ⚠️
   // as status markers. Callers may keep using this as a prefix; it just
   // resolves to empty.

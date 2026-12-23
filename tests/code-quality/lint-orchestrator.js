@@ -136,6 +136,11 @@ class ModuleLinter {
     this.composerFindings = [];
     this.markdownlintFindings = [];
     this.actionlintFindings = [];
+    this.editorconfigFindings = [];
+    this.twigFindings = [];
+    this.yamlFindings = [];
+    this.cssFindings = [];
+    this.stylelintFindings = [];
     this.phpFilesScanned = 0;
     this.jsFilesScanned = 0;
   }
@@ -193,19 +198,19 @@ class ModuleLinter {
 
     if (modules.length > 0) {
       console.log(`Found ${modules.length} module(s) to lint:\n`);
-      modules.forEach(module => console.log(`  - ${module.name} (${module.path})`));
+      modules.forEach(module => console.log(`  - ${module.name} (/${path.relative(this.baseDir, module.path)})`));
       console.log('');
     }
 
     if (themes.length > 0) {
       console.log(`Found ${themes.length} theme(s) to lint:\n`);
-      themes.forEach(theme => console.log(`  - ${theme.name} (${theme.path})`));
+      themes.forEach(theme => console.log(`  - ${theme.name} (/${path.relative(this.baseDir, theme.path)})`));
       console.log('');
     }
 
     if (profiles.length > 0) {
       console.log(`Found ${profiles.length} profile(s) to lint:\n`);
-      profiles.forEach(profile => console.log(`  - ${profile.name} (${profile.path})`));
+      profiles.forEach(profile => console.log(`  - ${profile.name} (/${path.relative(this.baseDir, profile.path)})`));
       console.log('');
     }
 
@@ -286,7 +291,9 @@ class ModuleLinter {
       // mixing the two breaks downstream id-dedup and file resolution.
       for (const arr of [this.phpcsFindings, this.phpstanFindings, this.deprecationFindings,
         this.referenceFindings, this.configFindings, this.permissionFindings, this.eslintFindings,
-        this.cspellFindings, this.composerFindings, this.markdownlintFindings, this.actionlintFindings]) {
+        this.cspellFindings, this.composerFindings, this.markdownlintFindings, this.actionlintFindings,
+        this.editorconfigFindings, this.twigFindings, this.yamlFindings, this.cssFindings,
+        this.stylelintFindings]) {
         for (const f of arr || []) {
           if (!f) continue;
           // Reconstruct the path the emitter would display (phpcs/eslint build
@@ -311,6 +318,11 @@ class ModuleLinter {
           composer: this.composerFindings,
           markdownlint: this.markdownlintFindings,
           actionlint: this.actionlintFindings,
+          editorconfig: this.editorconfigFindings,
+          twig: this.twigFindings,
+          yaml: this.yamlFindings,
+          css: this.cssFindings,
+          stylelint: this.stylelintFindings,
         },
         {
           // Total files checked across every lane and file type, matching
@@ -360,7 +372,7 @@ class ModuleLinter {
 
     // Discover all custom modules recursively
     if (!fs.existsSync(this.modulesDir)) {
-      console.error(`❌ Modules directory not found: ${this.modulesDir}`);
+      console.error(`❌ Modules directory not found: /${path.relative(this.baseDir, this.modulesDir)}`);
       process.exit(1);
     }
 
@@ -410,11 +422,11 @@ class ModuleLinter {
           infoFile: infoFile
         };
       }
-      console.error(`❌ Module info file not found: ${infoFile}`);
+      console.error(`❌ Module info file not found: /${path.relative(this.baseDir, infoFile)}`);
       process.exit(1);
     }
 
-    console.error(`❌ Module '${targetModule}' not found in ${this.modulesDir}`);
+    console.error(`❌ Module '${targetModule}' not found in /${path.relative(this.baseDir, this.modulesDir)}`);
     process.exit(1);
   }
 
@@ -501,7 +513,7 @@ class ModuleLinter {
         profile.name === target || path.basename(profile.path) === target
       );
       if (!match) {
-        console.error(`❌ Profile '${target}' not found in ${this.profilesDir}`);
+        console.error(`❌ Profile '${target}' not found in /${path.relative(this.baseDir, this.profilesDir)}`);
         process.exit(1);
       }
       profiles.push(match);
@@ -574,7 +586,7 @@ class ModuleLinter {
     );
     if (match) return match;
 
-    console.error(`❌ Theme '${targetTheme}' not found in ${this.themesDir}`);
+    console.error(`❌ Theme '${targetTheme}' not found in /${path.relative(this.baseDir, this.themesDir)}`);
     process.exit(1);
   }
 
@@ -650,7 +662,7 @@ class ModuleLinter {
       }
 
       // Lint JS files
-      const jsFiles = this.findFiles(theme.path, ['.js']);
+      const jsFiles = this.findFiles(theme.path, ['.js', '.ts']);
       if (jsFiles.length > 0) {
         console.log(`  JS files: ${jsFiles.length}`);
         themeResults.files.push(...await this.lintJSFiles(jsFiles, theme));
@@ -715,7 +727,7 @@ class ModuleLinter {
           severity: 'WARNING',
           message: 'markdownlint-cli2 not installed (run `npm install` in tests/). Markdown lint skipped.',
         });
-        fallback.warnings++;
+        fallback.warnings += 1;
       }
       const out = Array.from(resultsByAbs.values());
       this.results.totalFiles += out.length;
@@ -746,8 +758,9 @@ class ModuleLinter {
       stderr = error.stderr || '';
     }
 
-    // Text format: `path/to/file.md:line[:col] MD### / rule-name message [Context: "..."]`
-    const violationRegex = /^(.+?):(\d+)(?::(\d+))?\s+(MD\d{3})\/(\S+)\s+(.+?)(?:\s+\[Context:[^\]]*\])?$/;
+    // Text format: `path/to/file.md:line[:col] [error|warning] MD###/rule-name message [Context: "..."]`.
+    // markdownlint-cli2 0.16+ prints the severity word; older releases don't.
+    const violationRegex = /^(.+?):(\d+)(?::(\d+))?\s+(?:error\s+|warning\s+)?(MD\d{3})\/(\S+)\s+(.+?)(?:\s+\[Context:[^\]]*\])?$/;
     for (const rawLine of stderr.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line) continue;
@@ -765,7 +778,7 @@ class ModuleLinter {
         line: lineN,
         column: colN,
       });
-      result.warnings++;
+      result.warnings += 1;
     }
 
     const out = Array.from(resultsByAbs.values());
@@ -810,6 +823,9 @@ class ModuleLinter {
       // README/CHANGELOG/CONTRIBUTING with hundreds of pre-existing
       // markdownlint violations that aren't ours to fix.
       '!web/themes/*/bootstrap/**',
+      // Playwright output (error-context.md etc.), regenerated every run.
+      '!tests/test-results/**',
+      '!tests/playwright-report/**',
     ];
     const cmd = `"${cli2}" --config "${configPath}" ${globs.map(g => `"${g}"`).join(' ')}`;
 
@@ -830,7 +846,7 @@ class ModuleLinter {
       stderr = error.stderr || '';
     }
 
-    const violationRegex = /^(.+?):(\d+)(?::(\d+))?\s+(MD\d{3})\/(\S+)\s+(.+?)(?:\s+\[Context:[^\]]*\])?$/;
+    const violationRegex = /^(.+?):(\d+)(?::(\d+))?\s+(?:error\s+|warning\s+)?(MD\d{3})\/(\S+)\s+(.+?)(?:\s+\[Context:[^\]]*\])?$/;
     let count = 0;
     for (const rawLine of stderr.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -847,7 +863,7 @@ class ModuleLinter {
         line: parseInt(lineNum, 10),
         column: colNum ? parseInt(colNum, 10) : undefined,
       });
-      count++;
+      count += 1;
     }
     console.log(`  markdownlint findings: ${count}`);
   }
@@ -1026,10 +1042,18 @@ class ModuleLinter {
           column: v.column
         });
         if (isError) {
-          result.errors++;
+          result.errors += 1;
         } else {
-          result.warnings++;
+          result.warnings += 1;
         }
+        this.twigFindings.push({
+          rule_id: 'twigcs',
+          severity: isError ? 'ERROR' : 'WARNING',
+          message: v.message,
+          path: path.relative(this.baseDir, path.resolve(file)),
+          line: v.line,
+          column: v.column,
+        });
       }
 
       // 2. HTMLHint - accessibility checks (alt-require, input-requires-label,
@@ -1049,10 +1073,19 @@ class ModuleLinter {
             column: msg.col
           });
           if (msg.type === 'error') {
-            result.errors++;
+            result.errors += 1;
           } else {
-            result.warnings++;
+            result.warnings += 1;
           }
+          this.twigFindings.push({
+            rule_id: msg.rule.id,
+            a11y: true,
+            severity: msg.type === 'error' ? 'ERROR' : 'WARNING',
+            message: msg.message,
+            path: path.relative(this.baseDir, path.resolve(file)),
+            line: msg.line,
+            column: msg.col,
+          });
         }
       } catch (error) {
         if (isCI) {
@@ -1061,7 +1094,7 @@ class ModuleLinter {
       }
 
       results.push(result);
-      this.results.totalFiles++;
+      this.results.totalFiles += 1;
     }
 
     return results;
@@ -1098,7 +1131,7 @@ class ModuleLinter {
           severity: 'WARNING',
           message: 'ESLint not installed (run `npm install` in tests/). JS lint skipped.',
         });
-        fallback.warnings++;
+        fallback.warnings += 1;
       }
       const out = Array.from(resultsByAbs.values());
       this.results.totalFiles += out.length;
@@ -1106,11 +1139,12 @@ class ModuleLinter {
       return out;
     }
 
-    const configPath = path.join(this.lintingDir, 'linting', '.eslintrc.json');
-    const ignorePath = path.join(this.lintingDir, 'linting', '.eslintignore');
+    // Flat config: ignores live in eslint.config.js, and `--config` turns
+    // off config-file lookup.
+    const configPath = path.join(this.lintingDir, 'linting', 'eslint.config.js');
     let stdout = '';
     try {
-      stdout = execFileSync(eslintBin, ['--no-eslintrc', '--config', configPath, '--ignore-path', ignorePath, '--format', 'json', '--no-error-on-unmatched-pattern', '--', ...files], {
+      stdout = execFileSync(eslintBin, ['--config', configPath, '--format', 'json', '--no-error-on-unmatched-pattern', '--', ...files], {
         encoding: 'utf8',
         cwd: this.baseDir,
         maxBuffer: 32 * 1024 * 1024,
@@ -1132,9 +1166,9 @@ class ModuleLinter {
       if (fallback) {
         fallback.issues.push({
           severity: 'ERROR',
-          message: 'ESLint failed to produce a JSON report (check tests/code-quality/linting/.eslintrc.json).',
+          message: 'ESLint failed to produce a JSON report (check tests/code-quality/linting/eslint.config.js).',
         });
-        fallback.errors++;
+        fallback.errors += 1;
       }
       const out = Array.from(resultsByAbs.values());
       this.results.totalFiles += out.length;
@@ -1160,7 +1194,7 @@ class ModuleLinter {
         // Report-only lane: every ESLint hit booked as a warning so it
         // surfaces in the report without changing the orchestrator's exit
         // code. Switch to severity-aware bucketing when promoted.
-        result.warnings++;
+        result.warnings += 1;
 
         this.eslintFindings.push({
           scope,
@@ -1180,6 +1214,35 @@ class ModuleLinter {
     this.results.totalFiles += out.length;
     this.jsFilesScanned += out.length;
     return out;
+  }
+
+  /**
+   * Build editorconfig-checker's --exclude regex for one lint target.
+   */
+  editorconfigExcludePattern(dir) {
+    const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const compiledCss = [];
+    const walk = (current) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const entryPath = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          if (!['node_modules', 'vendor', 'bootstrap', 'build', 'dist'].includes(entry.name)) walk(entryPath);
+        } else if (entry.name.endsWith('.css') && fs.existsSync(`${entryPath}.map`)) {
+          // Anchored on the target's own directory name, since the checker
+          // reports paths in its own form; a bare suffix such as css/style.css
+          // would also match a nested */css/style.css.
+          compiledCss.push(`/${escape(path.join(path.basename(dir), path.relative(dir, entryPath)))}$`);
+        }
+      }
+    };
+    walk(dir);
+    return [
+      '\\.DS_Store$',
+      '/(build|dist|bootstrap|node_modules|vendor)/',
+      '\\.min\\.(js|css)$',
+      '/(jquery\\.simpleWeather|jquery\\.cookie|masonry\\.pkgd|eyeglass-exports)\\.js$',
+      ...compiledCss,
+    ].join('|');
   }
 
   /**
@@ -1264,7 +1327,7 @@ class ModuleLinter {
           warnings: 0,
           issues: [{ severity: 'ERROR', message: `Stylelint failed: ${error.message}` }]
         });
-        this.results.totalFiles++;
+        this.results.totalFiles += 1;
       }
       return results;
     }
@@ -1305,10 +1368,18 @@ class ModuleLinter {
             column: warning.column
           });
           if (severity === 'ERROR') {
-            result.errors++;
+            result.errors += 1;
           } else {
-            result.warnings++;
+            result.warnings += 1;
           }
+          this.stylelintFindings.push({
+            rule_id: warning.rule || 'stylelint',
+            severity: severity,
+            message: warning.text,
+            path: path.relative(this.baseDir, path.resolve(file)),
+            line: warning.line,
+            column: warning.column,
+          });
         }
         if (isCI) {
           console.log(`⚠️ Stylelint found ${result.errors + result.warnings} issue(s) in: ${relativePath}`);
@@ -1316,7 +1387,7 @@ class ModuleLinter {
       }
 
       results.push(result);
-      this.results.totalFiles++;
+      this.results.totalFiles += 1;
     }
 
     return results;
@@ -1413,7 +1484,7 @@ class ModuleLinter {
       }
 
       // Lint JS files
-      const jsFiles = this.findFiles(module.path, ['.js']);
+      const jsFiles = this.findFiles(module.path, ['.js', '.ts']);
       if (jsFiles.length > 0) {
         console.log(`  JS files: ${jsFiles.length}`);
         moduleResults.files.push(...await this.lintJSFiles(jsFiles, module));
@@ -1557,7 +1628,7 @@ class ModuleLinter {
     // node_modules (e.g. a CKEditor plugin build) is not site code, and
     // scanning it inflates counts and findings on local checkouts where
     // those gitignored directories exist.
-    const skipDirs = new Set(['tests', 'bootstrap', 'node_modules', 'vendor']);
+    const skipDirs = new Set(['tests', 'bootstrap', 'node_modules', 'vendor', 'build', 'dist']);
 
     function scan(directory) {
       const items = fs.readdirSync(directory);
@@ -1566,10 +1637,22 @@ class ModuleLinter {
         const itemPath = path.join(directory, item);
         const stat = fs.statSync(itemPath);
 
-        if (stat.isDirectory() && !skipDirs.has(item) && !item.startsWith('Test')) {
+        if (stat.isDirectory() && item === 'tests') {
+          // Test code is skipped except browser specs, which are site code
+          // the browser lane runs.
+          const specs = path.join(itemPath, 'playwright');
+          if (fs.existsSync(specs)) {
+            scan(specs);
+          }
+        } else if (stat.isDirectory() && !skipDirs.has(item) && !item.startsWith('Test')) {
           scan(itemPath);
         } else if (stat.isFile()) {
           const ext = path.extname(item);
+          // A .css with a sibling source map is compiled Sass output; its
+          // .scss source is linted instead, and fixes belong there.
+          if (ext === '.css' && fs.existsSync(`${itemPath}.map`)) {
+            continue;
+          }
           if (extensions.includes(ext)) {
             files.push(itemPath);
           }
@@ -1666,7 +1749,7 @@ class ModuleLinter {
           severity: 'ERROR',
           message: 'PHPCS failed to produce a JSON report (check tests/code-quality/static-analysis/phpcs.xml.dist and vendor/bin/phpcs).',
         });
-        fallback.errors++;
+        fallback.errors += 1;
       }
       const out = Array.from(resultsByAbs.values());
       this.results.totalFiles += out.length;
@@ -1691,7 +1774,7 @@ class ModuleLinter {
         // surfaces in the report without contributing to the orchestrator's
         // exit code. When the lane is promoted to blocking, switch back to
         // severity-aware bucketing (ERROR → result.errors++).
-        result.warnings++;
+        result.warnings += 1;
 
         this.phpcsFindings.push({
           scope,
@@ -1883,7 +1966,7 @@ class ModuleLinter {
             const p = String(rawPath).split('?')[0].trim();
             if (!p || isExternal(p)) continue;
             if (opts && typeof opts === 'object' && opts.type === 'external') continue;
-            checked++;
+            checked += 1;
             const resolved = p.startsWith('/')
               ? path.join(webRoot, p.replace(/^\/+/, ''))
               : path.join(extDir, p);
@@ -1933,7 +2016,7 @@ class ModuleLinter {
         } catch {
           continue;
         }
-        checked++;
+        checked += 1;
         const rel = path.relative(this.baseDir, file);
         const lineOf = (re) => {
           const m = content.match(re);
@@ -1995,7 +2078,7 @@ class ModuleLinter {
           // inspect their `restrict access` statically, so skip it.
           if (name === 'permission_callbacks') continue;
           if (!def || typeof def !== 'object') continue;
-          checked++;
+          checked += 1;
           const title = typeof def.title === 'string' ? def.title : '';
           if (def['restrict access'] === true) continue;
           if (RISKY.test(name) || RISKY.test(title)) {
@@ -2179,7 +2262,7 @@ class ModuleLinter {
             continue; // relative / dynamic / external - not statically checkable
           }
 
-          checked++;
+          checked += 1;
           if (!fs.existsSync(resolved)) {
             this.referenceFindings.push({
               rule_id: 'template.missingAsset',
@@ -2402,10 +2485,15 @@ class ModuleLinter {
         });
       }
     }
-    // abandoned: array of strings or {package, replacement} objects
-    for (const ab of parsed.abandoned || []) {
-      const pkg = typeof ab === 'string' ? ab : ab.package;
-      const replacement = typeof ab === 'object' ? ab.replacement : null;
+    // abandoned: composer emits an object keyed by package name (value =
+    // replacement or null); older formats used an array of strings or
+    // {package, replacement} objects. Normalize all three shapes.
+    const abandoned = Array.isArray(parsed.abandoned)
+      ? parsed.abandoned.map(ab => (typeof ab === 'string' ? { package: ab, replacement: null } : ab))
+      : Object.entries(parsed.abandoned || {}).map(([pkg, replacement]) => ({ package: pkg, replacement }));
+    for (const ab of abandoned) {
+      const pkg = ab.package;
+      const replacement = ab.replacement || null;
       this.composerFindings.push({
         rule_id: 'composer:audit:abandoned',
         severity: 'WARNING',
@@ -2472,11 +2560,18 @@ class ModuleLinter {
             + (lineNo ? ` (line ${lineNo})` : ''),
           line: lineNo
         });
-        result.errors++;
+        result.errors += 1;
+        this.yamlFindings.push({
+          rule_id: 'syntax',
+          severity: 'ERROR',
+          message: error.reason || error.message || 'Invalid YAML',
+          path: path.relative(this.baseDir, path.resolve(file)),
+          line: lineNo,
+        });
       }
 
       results.push(result);
-      this.results.totalFiles++;
+      this.results.totalFiles += 1;
     }
 
     return results;
@@ -2506,18 +2601,30 @@ class ModuleLinter {
             severity: 'WARNING',
             message: 'Empty CSS file'
           });
-          result.warnings++;
+          result.warnings += 1;
+          this.cssFindings.push({
+            rule_id: 'empty-file',
+            severity: 'WARNING',
+            message: 'Empty CSS file',
+            path: path.relative(this.baseDir, path.resolve(file)),
+          });
         }
       } catch (error) {
         result.issues.push({
           severity: 'ERROR',
           message: `Failed to read CSS file: ${error.message}`
         });
-        result.errors++;
+        result.errors += 1;
+        this.cssFindings.push({
+          rule_id: 'unreadable-file',
+          severity: 'ERROR',
+          message: `Failed to read CSS file: ${error.message}`,
+          path: path.relative(this.baseDir, path.resolve(file)),
+        });
       }
 
       results.push(result);
-      this.results.totalFiles++;
+      this.results.totalFiles += 1;
     }
 
     return results;
@@ -2543,6 +2650,20 @@ class ModuleLinter {
   }
 
   /**
+   * Map an editorconfig-checker message to a stable rule id so repeated
+   * runs group identically even when the message embeds line lengths.
+   */
+  editorconfigRuleId(message) {
+    if (/indent style/i.test(message)) return 'indent-style';
+    if (/padding|indentation/i.test(message)) return 'indentation';
+    if (/line too long/i.test(message)) return 'max-line-length';
+    if (/trailing whitespace/i.test(message)) return 'trailing-whitespace';
+    if (/final newline|line endings|end of line/i.test(message)) return 'end-of-line';
+    if (/character encoding/i.test(message)) return 'charset';
+    return 'style';
+  }
+
+  /**
    * Check EditorConfig compliance
    */
   async checkEditorConfig(dir, item) {
@@ -2557,11 +2678,28 @@ class ModuleLinter {
       return results;
     }
 
+    // The npm package is a wrapper that downloads the real Go binary into
+    // <cwd>/bin/<version>/bin on first run, but only checks that the version
+    // directory exists before skipping the download. An interrupted download
+    // leaves it empty, and the wrapper then crashes with exit code 0 and no
+    // output on every subsequent run — a silent green lane. Remove the
+    // poisoned cache dir so the wrapper re-downloads instead.
+    const ecCacheDir = path.join(__dirname, '..', 'bin', process.env.EC_VERSION ?? 'latest');
+    const ecCacheBinDir = path.join(ecCacheDir, 'bin');
+    if (fs.existsSync(ecCacheDir)
+      && (!fs.existsSync(ecCacheBinDir) || fs.readdirSync(ecCacheBinDir).length === 0)) {
+      fs.rmSync(ecCacheDir, { recursive: true, force: true });
+    }
+
     try {
       if (isCI) {
         console.log(`Running EditorConfig check on: ${dir}`);
       }
-      execFileSync(ecBin, [dir], {
+      // Skip what the other lanes skip: Finder metadata (untracked binaries
+      // that fail the [*] charset/eol rules on a local checkout), the vendored
+      // and generated trees findFiles() leaves out, the vendored JS that
+      // eslint.config.js ignores, and compiled CSS (a .css with a .css.map).
+      execFileSync(ecBin, ['--exclude', this.editorconfigExcludePattern(dir), dir], {
         encoding: 'utf8',
         cwd: path.join(__dirname, '..')
       });
@@ -2584,12 +2722,14 @@ class ModuleLinter {
             // Save previous file result
             if (currentResult) {
               results.push(currentResult);
-              this.results.totalFiles++;
+              this.results.totalFiles += 1;
             }
             const filePath = line.trim().replace(/:$/, '');
-            const relativePath = path.relative(item.path, path.resolve(path.join(__dirname, '..'), filePath));
+            const absPath = path.resolve(path.join(__dirname, '..'), filePath);
+            const relativePath = path.relative(item.path, absPath);
             currentResult = {
               file: relativePath,
+              repoPath: path.relative(this.baseDir, absPath),
               type: 'editorconfig',
               errors: 0,
               warnings: 0,
@@ -2600,18 +2740,26 @@ class ModuleLinter {
             const message = line.trim();
             // Parse optional line number, e.g. "13: Trailing whitespace" or "15-16: Trailing whitespace"
             const lineMatch = message.match(/^(\d+(?:-\d+)?):\s*(.+)$/);
+            const issueMessage = lineMatch ? lineMatch[2] : message;
             currentResult.issues.push({
               severity: 'WARNING',
-              message: lineMatch ? lineMatch[2] : message,
+              message: issueMessage,
               line: lineMatch ? lineMatch[1] : undefined
             });
-            currentResult.warnings++;
+            currentResult.warnings += 1;
+            this.editorconfigFindings.push({
+              rule_id: this.editorconfigRuleId(issueMessage),
+              severity: 'WARNING',
+              message: issueMessage,
+              path: currentResult.repoPath,
+              line: lineMatch ? parseInt(lineMatch[1], 10) : undefined,
+            });
           }
         }
         // Push last file result
         if (currentResult) {
           results.push(currentResult);
-          this.results.totalFiles++;
+          this.results.totalFiles += 1;
         }
 
         if (isCI) {
@@ -3039,7 +3187,7 @@ class ModuleLinter {
     let errors = 0, warnings = 0;
     for (const f of files || []) {
       for (const i of (f.issues || [])) {
-        if (i.severity === 'ERROR') errors++; else warnings++;
+        if (i.severity === 'ERROR') errors += 1; else warnings += 1;
       }
     }
     return { errors, warnings };
@@ -3124,6 +3272,7 @@ class ModuleLinter {
         <div class="issues">
           ${file.issues.map(issue => {
             // Strip ANSI codes and escape HTML to prevent DOM injection
+            // eslint-disable-next-line no-control-regex
             const msg = this.escapeHtml(issue.message.replace(/\x1B\[[0-9;]*m/g, ''));
             const src = issue.source ? this.escapeHtml(issue.source) : '';
             return `
@@ -3164,12 +3313,12 @@ class ModuleLinter {
     console.log('');
 
     if (this.results.reportPath) {
-      // Extract web-relative path from absolute path
+      // Show the web-relative path only; the absolute path exposes the local
+      // machine layout and duplicates the drush summary.
       const webPathMatch = this.results.reportPath.match(/web[/\\](sites[/\\]default[/\\]files[/\\].+)$/);
       const webUrl = webPathMatch ? '/' + webPathMatch[1].replace(/\\/g, '/') : this.results.reportPath;
-      console.log('Reports generated:');
-      console.log(`   HTML: ${this.results.reportPath}`);
-      console.log(`   Web: ${webUrl}`);
+      console.log('Report generated:');
+      console.log(`   ${webUrl}`);
       console.log('');
     }
 
@@ -3245,7 +3394,7 @@ for (let i = 0; i < args.length; i++) {
     options[optionTypes[equals[1]]].push(equals[2]);
   } else if (arg.startsWith('--') && optionTypes[arg.slice(2)] && i + 1 < args.length && !args[i + 1].startsWith('--')) {
     options[optionTypes[arg.slice(2)]].push(args[i + 1]);
-    i++; // Skip the next argument since we consumed it
+    i += 1; // Skip the next argument since we consumed it
   } else if (arg === '--profiles') {
     // Kept for backward compatibility. Use --profiles=name for scoped profiles.
   } else if (arg === '--no-profiles') {

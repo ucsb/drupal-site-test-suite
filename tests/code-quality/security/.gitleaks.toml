@@ -17,8 +17,12 @@ useDefault = true
 # the team's review process is the backstop. If that becomes a concern,
 # narrow this allowlist to specific filenames or replace with content-based
 # regexes.
+#
+# Minified build output (js/build) trips generic-api-key on names like
+# `keystrokes=new h.KeystrokeHandler`. The readable source is still scanned.
 [allowlist]
-description = "Project setup docs describe key/credential formats but contain no real secret material"
+description = "Setup docs and minified build output contain no real secret material"
 paths = [
   '''\.github/.*\.md''',
+  '''web/(modules|themes|profiles)/custom/.+/js/build/.*\.js''',
 ]

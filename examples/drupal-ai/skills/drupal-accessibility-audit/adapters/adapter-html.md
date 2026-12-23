@@ -1,34 +1,38 @@
 # Adapter: html (hosted a11y report URL)
 
-Ingests a **hosted HTML report** when the user gives a URL. Same golden rule as everywhere: **don't scrape the HTML; fetch the structured JSON behind it.** The unified report renders the same per-lane `test-suite-findings.json` files, which are lossless and sit right beside it.
+Ingests a **hosted HTML report** URL. Don't scrape the HTML: fetch the structured JSON behind it. The unified report
+renders the same per-lane `test-suite-findings.json` files, which sit beside it.
 
 ## Step 1: Derive the per-lane JSON URLs
 
-Reports live under `…/sites/default/files/test-reports/`:
+Reports live under `…/sites/default/files/test-reports/` (or the site's public files path):
 
-- **Unified report:** `…/test-reports/index.html` → fetch each a11y lane's data at `…/test-reports/<lane>/test-suite-findings.json` for `axe-full`, `alfa-full`, `pa11y`, `reflow`, `meta-viewport`. (Not every lane will exist; fetch the ones that do.)
-- **Per-tool report:** `…/test-reports/<lane>/<lane>-report.html` → the sibling `…/test-reports/<lane>/test-suite-findings.json`.
+- **Unified report** `…/test-reports/index.html`: fetch `…/test-reports/<lane>/test-suite-findings.json` for
+  `axe-full`, `alfa-full`, `pa11y`, `reflow`, `meta-viewport`. The unified report also shows each lane's **status**:
+  read it, because a lane can be INCOMPLETE with no JSON file.
+- **Per-lane report** `…/test-reports/<lane>/<lane>-report.html`: the sibling `test-suite-findings.json`.
 
 ## Step 2: Fetch and delegate
 
-Fetch the lane JSONs and run them through the **json adapter** (`adapter-json.md`); same aggregation, WCAG enrichment, profile handling, and coverage logic. This adapter resolves URLs; the json adapter does the work.
+Fetch the lane JSONs and run them through the **json adapter** (`adapter-json.md`): same aggregation, normalization,
+version and freshness handling. This adapter only resolves URLs and lane status.
 
 ## Step 3: Fallback (scrape only if JSON is unreachable)
 
-If the sibling JSONs aren't served (HTML only), parse the unified report's findings, treating it as **degraded**:
-
-- HTML a11y reports often drop the `selector`, exact `wcag_criteria`, and per-engine detail; you may recover only headline/severity/page. That cripples the diagnostic's custom-vs-upstream attribution and legal classification.
-- Mark `coverage` `source: html-scrape` and say the profile/selector data may be missing. Strongly prefer asking the user for the JSON or artifact directory.
+If only HTML is served, parse the unified report as **degraded** input: selectors, criteria and per-engine detail may
+be missing, which weakens attribution and tiering. Set `source.adapter: "html"` with a note `html-scrape`, and ask the
+user for the JSON or artifact folder.
 
 ## Step 4: Hand off
 
-Emit the aggregated `suite: "accessibility"` envelope and hand to the **`drupal-accessibility-diagnostic`** agent. Record in `source` that the input was an HTML URL and whether you used the JSON-behind-it or scraped.
+Emit the envelope and hand it to **`drupal-accessibility-diagnostic`** (or `../diagnostic.md`). Record whether you
+used the JSON or scraped.
 
 ## Failure modes
 
 | Symptom | Do |
 | --- | --- |
-| URL unreachable | Stop; report it. |
-| `index.html` reachable but lane JSONs 404 | Try per-lane paths; if missing, scrape (degraded) and say so. |
-| Scrape loses `selector`/profile | Flag that attribution + legal classification are weakened; recommend the JSON path. |
-| Report is stale | Surface `generated_at`; offer a fresh run of the per-lane a11y commands (`utest:alfa`, `utest:axe`, `utest:pa11y`, `utest:reflow`, `utest:meta-viewport`). |
+| URL unreachable | Stop; report it |
+| `index.html` reachable, lane JSON 404 | Take the lane's status from `index.html`; INCOMPLETE stays incomplete. Scrape only if nothing else |
+| Scrape loses selectors or profile | Say attribution and tiering are weakened |
+| Report is old | Surface `generated_at`; treat lanes older than the code under review as incomplete; offer a fresh run (`adapter-drush.md`) |

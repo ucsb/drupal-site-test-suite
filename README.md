@@ -9,9 +9,9 @@ This repo is a **copy-in** distribution: you copy its files into your Drupal pro
 ## What's included
 
 - **Accessibility:** Siteimprove Alfa, axe-core, pa11y, reflow (320 px), meta-viewport, each with its own command (`drush utest:alfa`, `utest:axe`, `utest:axe-watcher`, `utest:pa11y`, `utest:reflow`, `utest:meta-viewport`).
-- **Code quality:** PHPCS, PHPStan, ESLint, Stylelint, TwigCS, HTMLHint, cspell, yaml-lint, editorconfig, markdownlint, actionlint, plus deprecation / next-major, reference-resolution, config-hygiene, and permission-baseline lanes.
+- **Code quality:** PHPCS, PHPStan, ESLint (JS and TypeScript), Stylelint, TwigCS, HTMLHint, cspell, yaml-lint, editorconfig, markdownlint, actionlint, plus deprecation / next-major, reference-resolution, config-hygiene, and permission-baseline lanes.
 - **Security:** `composer validate`/`audit`, gitleaks.
-- **Functional / Regression:** custom-module PHPUnit (Unit + Kernel), report-only.
+- **Functional / Regression:** custom-module PHPUnit (Unit + Kernel), report-only (`drush utest:phpunit`), and Playwright browser specs that custom modules, themes, and profiles ship under `tests/playwright` (`drush utest:playwright`).
 
 **Scope (this version):** the accessibility lanes crawl **public-facing pages** reachable without logging in (discovered via the sitemap or explicit paths). Pages behind a login are not crawled, so authenticated or role-specific content is not yet covered.
 
@@ -25,7 +25,7 @@ Full command reference and usage live in **[`tests/README.md`](tests/README.md)*
 | --- | --- |
 | Drupal | 10.3+ (any later 10.x, such as 10.6) or 11.x. The report commands use the `FileExists` enum, added in core 10.3. |
 | Drush | 12+ (via the project's Composer, not the platform's bundled drush) |
-| Node.js | 20+ |
+| Node.js | 22.22.2+ on Node 22, or 24.15+ (24 LTS recommended; `tests/.node-version` pins 24) |
 | PHP | 8.1+ |
 
 The PHP lanes shell out to standard dev tools; add them to your project:
@@ -47,7 +47,7 @@ git add web
 
 ## Install (copy-in)
 
-**Set up and run the suite locally (or in CI), not on your hosting environment.** It needs Node 20+ and Playwright browsers, which managed hosts (e.g. Pantheon) don't support. Install it in your local dev environment (DDEV, Lando, a plain LAMP stack) or a CI runner, then point `BASE_URL` at the site you want to test (your local site, or a deployed/preview URL).
+**Set up and run the suite locally (or in CI), not on your hosting environment.** It needs Node 22.22.2+ or 24.15+ (24 LTS recommended) and Playwright browsers, which managed hosts (e.g. Pantheon) don't support. Install it in your local dev environment (DDEV, Lando, a plain LAMP stack) or a CI runner, then point `BASE_URL` at the site you want to test (your local site, or a deployed/preview URL).
 
 Clone this repo, then copy the suite into your Drupal **project root**, preserving the layout. Set `DST` to your project root:
 
@@ -59,7 +59,14 @@ DST=/path/to/your-drupal-project
 mkdir -p "$DST/drush/Commands"
 cp drush/Commands/TestingCommands.php drush/Commands/UTestReportCommands.php "$DST/drush/Commands/"
 cp -R tests "$DST/"
+# Editor support for browser specs under custom code (skip if web/tsconfig.json exists).
+[ -e "$DST/web/tsconfig.json" ] || cp web/tsconfig.json "$DST/web/"
 ```
+
+`web/tsconfig.json` only points editors at `tests/tsconfig.specs.json` so they
+resolve `@playwright/test` in browser specs; the suite runs without it. The
+EditorConfig lint lane reads the project-root `.editorconfig` that Drupal's
+core scaffold provides; keep it tracked.
 
 If your project already has a `tests/` directory, merge into it instead. Note
 that `rsync -a` silently overwrites files with the same name (for example an
@@ -136,9 +143,16 @@ Everything else is optional, edited only as needed. These files are **consumer-o
 
 Everything else (drush commands, orchestrators, a11y specs, lint rules, report shell) is **suite-owned**, so re-copy it to update.
 
+**Updating from an earlier version.** Re-copying adds and overwrites files but
+never deletes them. After copying a new version, remove the files the
+[`CHANGELOG.md`](CHANGELOG.md) lists as removed (for 1.4.0:
+`tests/code-quality/linting/.eslintrc.json` and `.eslintignore`, replaced by
+`eslint.config.js`), then run `drush utest:js-install`, `drush utest:browsers`,
+and `drush utest:check-config`.
+
 ## CI (optional)
 
-CI is optional. Locally you drive the suite with `drush utest:*`; in CI the runner tests a remote/deployed site and has no local Drupal to bootstrap, so it calls the lanes directly (the lint orchestrator, the Playwright a11y specs, and the PHPUnit runner) against a reachable `BASE_URL`. The runner needs Node 20+, Playwright, and PHP with Composer; not Drush. The runner does the work, not the host being tested.
+CI is optional. Locally you drive the suite with `drush utest:*`; in CI the runner tests a remote/deployed site and has no local Drupal to bootstrap, so it calls the lanes directly (the lint orchestrator, the Playwright a11y specs, and the PHPUnit runner) against a reachable `BASE_URL`. The runner needs Node 22.22.2+ or 24.15+, Playwright, and PHP with Composer; not Drush. The runner does the work, not the host being tested.
 
 The one host-specific part is **provisioning the running site** that `BASE_URL` points at: a Pantheon multidev (via `push-to-pantheon`), an Acquia on-demand environment, a CI-built local site, or an existing staging URL. The suite steps are identical regardless, so that provisioning step is left as a placeholder in each example.
 
@@ -170,4 +184,13 @@ the terms of the [LICENSE](LICENSE).
 ## Versioning & license
 
 - Releases follow [Semantic Versioning](https://semver.org); see [`CHANGELOG.md`](CHANGELOG.md).
+  From 1.4.0 on, the version number matches the upstream test suite this repo
+  is synced from.
+- The JSON report format has its own version, separate from the suite
+  version: `schema_version` in every `test-suite-findings.json`, defined in
+  [`tests/reports/_shell/findings.schema.json`](tests/reports/_shell/findings.schema.json).
+  The current schema version is **`1.0`**. Suite 1.4.0 only adds fields, so
+  tools that read 1.0 reports keep working. A change that breaks readers
+  raises the major version; tools that read the reports should refuse a
+  major version they don't know.
 - Licensed under **GPL-2.0-or-later** (see [`LICENSE`](LICENSE)), matching the Drupal ecosystem.

@@ -1,96 +1,137 @@
 # Adapter: drush (default a11y runtime path)
 
-Produces **one aggregated** findings envelope (`../reference/finding-format.md`) by running the project's per-lane a11y commands (`utest:alfa`, `utest:axe`, `utest:pa11y`, `utest:reflow`, `utest:meta-viewport`, `utest:axe-watcher`) and merging the per-lane `test-suite-findings.json` files they emit. Default adapter whenever a reachable Drupal site with the test suite is present.
+Produces **one aggregated** findings envelope (`../../cms-fix-reference/information/finding-format.md`) by running
+the site test suite's a11y lanes and merging the per-lane `test-suite-findings.json` files. Default adapter when a
+reachable Drupal site has the suite (`tests/package.json`).
 
-Unlike the linting adapter (one `utest:lint` file), a11y is **one file per engine**: this adapter runs/reads several lanes and merges them into a single envelope.
+A11y is **one file per lane**: this adapter reads several and merges them.
 
 ## Step 1: Resolve drush (ordered probe)
 
-Same probe as everywhere: `vendor/bin/drush` → `ddev drush` → `lando drush` → global `drush`; use the first that responds to `version`, and call the resolved invocation directly (never assume a PATH alias). Record as `DRUSH`.
+`vendor/bin/drush` → `ddev drush` → `lando drush` → global `drush`; use the first that answers `version`, and call it
+directly. Record as `DRUSH`.
 
-## Step 2: Preflight (a live, reachable site is REQUIRED)
+## Step 2: Preflight (required, before any lane)
 
-A11y engines test **rendered pages**, so unlike linting you need a running site. Resolve `BASE_URL` (flag → `BASE_URL` env → fail) and preflight:
+Resolve `BASE_URL` (flag → `BASE_URL` env → ask). Then:
 
 ```bash
 <DRUSH> utest:check-config --base-url=<BASE_URL>
 ```
 
-Require **BASE_URL reachable** = PASS. **sitemap.xml reachable** = PASS is strongly preferred, the full-site lanes crawl the sitemap; without it they fall back to a tiny path set and your coverage is thin (record that in `coverage`). If the site isn't reachable, stop: an a11y audit can't run against a site that isn't serving pages.
+Show every FAIL with its fix hint and stop until it is fixed or the developer chooses the direct path
+(`adapter-folder.md`). The common ones:
 
-## Step 3: Discover and run the a11y lanes
-
-Discover via `<DRUSH> list --format=json` (parse the per-lane `utest:*` names); don't hardcode. Every a11y lane emits both `test-suite-findings.json` and a standalone `<lane>-report.html`:
-
-| Lane | Engine / what it checks |
+| FAIL | Fix |
 | --- | --- |
-| `utest:alfa` | Siteimprove Alfa |
-| `utest:axe` | axe-core |
-| `utest:pa11y` | pa11y-ci |
-| `utest:reflow` | 320px reflow, SC 1.4.10 |
-| `utest:meta-viewport` | SC 1.4.4 |
-| `utest:axe-watcher` | axe Developer Hub; run **only when `AXE_API_KEY` is set**; skip if absent → record in `coverage` |
+| `tests/node_modules` not found, or packages out of date | `<DRUSH> utest:js-install` |
+| Playwright browsers missing or out of date | `<DRUSH> utest:browsers` |
+| Node too old (1.4.0 needs 22.22.2+ on Node 22, or 24.15+) | Upgrade Node in the environment that runs drush |
+| Node rejects the site's TLS certificate (local CA) | Set `NODE_EXTRA_CA_CERTS` to the local CA file (see the README's Lando, DDEV and WSL sections). Without it every a11y lane is incomplete |
+| BASE_URL or `sitemap.xml` not reachable | Start the site / fix the URL. Without a sitemap the lanes test almost nothing |
+| `A11Y_PROFILE` / `A11Y_CUSTOM_TAGS` / `UTEST_CUSTOM_*` invalid | Fix or unset the variable |
 
-Key flags:
+Note: `check-config` validates `A11Y_PROFILE` from the environment, but `utest:alfa` and `utest:axe` ignore that
+variable (Step 3). A PASS there does not mean the lanes will use it.
 
-- `--base-url=<BASE_URL>` (all lanes).
-- `--max-pages=N` on the sitemap-crawling lanes; caps the crawl. Cap for speed during iteration, but **record the cap in `coverage`** (a capped run is partial coverage). `all` or `0` = no cap.
-- `--a11y-profile=standard|comprehensive` (default `comprehensive`). For a **legal-compliance** audit, run `standard`; for the CI-equivalent superset, `comprehensive`. The profile is captured per lane in the emitted JSON.
+## Step 3: Run the lanes
 
-**Exit code:** a11y lanes exit **non-zero on critical/serious findings or an incomplete run** (errored pages, crawl failure). Non-zero is a signal, not a crash; **read the JSON regardless of exit code**: `summary.status` distinguishes `findings-found` from `incomplete` (these lanes emit `pass` / `findings-found` / `incomplete`; the broader envelope enum in `../reference/finding-format.md` covers other sources). (This differs from `utest:lint`, which exits 0 on findings.)
+Discover command names with `<DRUSH> list --format=json`; don't hard-code. Lanes and options in suite 1.4.0:
 
-**Don't re-run if fresh findings exist.** If the lanes already ran recently (e.g. via `utest:all`), read the existing per-lane files instead of re-running. Reports all land under `…/test-reports/`.
+| Command | Output folder | Options that matter |
+| --- | --- | --- |
+| `utest:alfa` | `alfa-full/` | `--base-url`, `--max-pages` (default **50**; `all` or `0` = no cap), `--a11y-profile` |
+| `utest:axe` | `axe-full/` | `--base-url`, `--max-pages` (default 50), `--a11y-profile` |
+| `utest:pa11y` | `pa11y/` | `--base-url` only. No page cap; **requires `sitemap.xml`**. WCAG level comes **only** from the `A11Y_PROFILE` environment variable (unset → `comprehensive` → WCAG2AAA; `standard` or `custom` → WCAG2AA; `strict` → WCAG2A) |
+| `utest:reflow` | `reflow/` | `--base-url`, `--max-pages`. No profile (SC 1.4.10) |
+| `utest:meta-viewport` | `meta-viewport/` | `--base-url`, `--max-pages`. No profile (SC 1.4.4) |
+| `utest:axe-watcher` | `axe-watcher-full/` | Only with `AXE_API_KEY`; otherwise skipped (record it). Not run by `utest:all` |
+| `utest:playwright` | `browser/` (scoped: `scoped/browser/custom/browser/`) | Functional browser specs; **gating**. Not merged here: list its failed specs as "also blocking" |
+
+Per-lane commands accept only `--a11y-profile` for the profile; there is no per-lane `--a11y-custom-tags`.
+
+**`utest:all`** runs, in order: `lint --ignore-scope`, `phpunit --ignore-scope`, `deps` (only where the suite ships it), `alfa`, `pa11y`, `axe`,
+`reflow`, `meta-viewport`, `playwright`, then `report-render`. It exits non-zero only when an a11y lane, `browser` or
+the report is FAILED or INCOMPLETE; lint and PHPUnit never block. It prints a lane table with each lane's status:
+**keep that output**; it is the lane status of record.
+
+**CI-equivalent run** (the suite's CI uses the `custom` profile). Set both the flags (Alfa, axe) and the environment
+(pa11y):
+
+```bash
+A11Y_PROFILE=custom \
+A11Y_CUSTOM_TAGS=wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice \
+A11Y_SEVERITY_LEVELS=critical,serious \
+<DRUSH> utest:all --base-url=<BASE_URL> \
+  --a11y-profile=custom \
+  --a11y-custom-tags=wcag2a,wcag2aa,wcag21a,wcag21aa,best-practice \
+  --a11y-severity-levels=critical,serious
+```
+
+Without the environment variables, pa11y runs at WCAG2AAA and fails on AAA-only criteria. For a single lane, the
+closest to CI is `--a11y-profile=standard` (no best-practice rules); say so in coverage.
+
+**Exit codes:** a11y lanes exit non-zero on critical/serious findings or an incomplete run. Read the JSON regardless;
+`summary.status` says which.
 
 ## Step 4: Locate each lane's JSON
 
-Each lane writes `public://test-reports/<lane>/test-suite-findings.json`. Resolve the real dir through drush (handles custom file locations / containers):
+Resolve the report folder through drush:
 
 ```bash
 <DRUSH> php:eval "echo \Drupal::service('file_system')->realpath('public://test-reports');"
 ```
 
-Then read `<resolved>/<lane>/test-suite-findings.json` for each lane dir (`axe-full`, `alfa-full`, `pa11y`, `reflow`, `meta-viewport`, and `axe-watcher-full` when that lane ran). Note the lane *output dirs* keep their historical names; `utest:axe` writes to `axe-full/`, `utest:alfa` to `alfa-full/`, `utest:axe-watcher` to `axe-watcher-full/`. Fallback: `<repo-root>/web/sites/default/files/test-reports/<lane>/test-suite-findings.json`. A missing file for a lane you ran → that lane is **skipped** in coverage (with reason), not clean.
+Read `<resolved>/<lane>/test-suite-findings.json` for `alfa-full`, `axe-full`, `pa11y`, `reflow`, `meta-viewport`
+(and `axe-watcher-full` when it ran). Fallback: `web/sites/default/files/test-reports/<lane>/`. Next to the pa11y
+file, read the raw `pa11y-report.json` when present: it keeps each issue's `type` (error, warning, notice), which the
+findings file drops.
 
-## Step 5: Aggregate + normalize into ONE envelope
+**Lane status, not file presence.** For each lane, take the status from the `utest:all` lane table (or the unified
+`test-reports/index.html`). A lane can be INCOMPLETE and have **no file** (for example pa11y "Sitemap not accessible").
+Record it as `incomplete` with the reason, never as skipped or clean.
 
-Validate each file's `schema_version` major (`1`), then merge:
+**Freshness.** Compare each file's `generated_at` with the run you just made (or, when reading existing reports, with
+the last change under audit). Older → the lane is **incomplete** (`fresh: false`), never a result.
 
-1. **Envelope** = `suite: "accessibility"`, `source { adapter: "drush", command, base_url: <BASE_URL>, captured_at }`. Re-aggregate `summary.totals_by_severity` / `totals_by_impact` across all lanes; `pages_tested` = max across lanes (or per-lane, see coverage). Set the envelope's top-level `gate` from the lanes (all a11y lanes emit the same `{ fails_build: true, severities: ["critical", "serious"] }`) and keep each lane's own `gate` in `coverage.lanes`.
-2. **`coverage`**: the honesty surface for a11y:
-   - `engines_run` = the lanes that produced findings files.
-   - `coverage.lanes` = per-lane detail: `{ engine, test, profile_key, status, pages_tested, pages_errored, gate, n_findings }`. This is where the caveats live (see Step 6). Pass through `summary.status` verbatim (full enum: `pass`/`fail`/`findings-found`/`skipped`/`incomplete`/`error`) and `summary.pages_errored` when present, an `incomplete` lane is never a clean pass.
-   - `engines_skipped` = lanes not run / missing output, with reason (e.g. `axe-watcher: no AXE_API_KEY`).
-3. **Per finding**: copy ground-truth verbatim (`id`, `rule_id`, `rule_url`, `severity`, `impact_category`, `headline`, `description`, `fix_hint`, `wcag_criteria`, `occurrences`, `locations`), then add ours:
-   - `suite: "accessibility"`.
-   - `engine`: from the lane's `tool` field (`axe-core`, `siteimprove-alfa`, `pa11y-ci`, `playwright-reflow`, `playwright-meta-viewport`). Cleaner than the `id` prefix for a11y. Pass unknown tools through.
-   - `fix`: all `null` (the diagnostic enriches).
-   - `data_sensitivity: null`, `requires_auth: null`.
-   - `tags`: default `[]` when absent.
-   - **WCAG enrichment:** `wcag_criteria` is often `[]` even for a11y findings (verified live). Recover the SC from `rule_id` when it encodes one (pa11y: `WCAG2AA.Principle2.Guideline2_4.2_4_1…` → `2.4.1`, level AA) and from the lane's `profile.tags`; populate `wcag_criteria` and/or a `wcag2aa`-style `tag`. The diagnostic relies on this to classify legal vs aspirational.
-   - `locations` are `kind: "page"` with `path` (URL) + `selector`: pass through faithfully; do **not** try to turn them into file paths (that mapping is the remediation step's job).
+## Step 5: Aggregate and normalize into one envelope
 
-## Step 6: Coverage caveats to record (a11y false-clean traps)
+Validate each file's `schema_version` major (`1`), then:
 
-Capture these in `coverage.lanes` so the diagnostic and user aren't misled:
+1. **Envelope:** `suite: "accessibility"`, `source { adapter: "drush", command, base_url, captured_at, cms: "drupal",
+   cms_version, suite_version }`. Re-aggregate `summary` totals. Do **not** set a single `pages_tested` from the max
+   across lanes: keep pages per lane in `coverage.lanes`. Top-level `gate` from the lanes; each lane's own `gate` in
+   `coverage.lanes`. Keep each lane's `surface` (branch label).
+2. **`coverage.lanes`:** per lane `{ test, engine, profile_key, profile_tags, pa11y_standard, status, pages_tested,
+   pages_errored, note, generated_at, fresh, gate, n_findings }`. `pages_errored` absent = 0 only when `status` is not
+   `incomplete`. For pa11y, compare `pages_tested` with the sitemap URL count and name missing pages (redirects can
+   drop a page without marking the lane incomplete).
+3. **Per finding:** copy ground-truth fields verbatim, then add `suite`, `engine` (from `tool`: `axe-core` → `axe`,
+   `siteimprove-alfa` → `alfa`, `pa11y-ci` → `pa11y`, `playwright-reflow` → `reflow`, `playwright-meta-viewport` →
+   `meta-viewport`), `fix` all `null`, `data_sensitivity`/`requires_auth` `null`, `tags` default `[]`.
+4. **Locations:** normalize per `finding-format.md`: reflow's `kind: "url"` → `page` with `path` from the URL; Alfa
+   selectors are XPath (`selector_kind: "xpath"`); axe and pa11y are CSS.
+5. **WCAG data:** leave the tiering to the diagnostic, but carry what it needs: Alfa `wcag_criteria` as given (names,
+   mixed levels, `Unknown`); pa11y `rule_id` (encodes the criterion and the standard that ran); reflow and
+   meta-viewport IDs (encode the criterion); for pa11y `moderate` findings, tag `needs-review` (they are warnings),
+   using the raw report's `type` when available.
 
-- **Alfa** emits only `critical`/`serious` (`profile.severity_levels`); 0 Alfa findings ≠ moderate/minor clean; it didn't check them.
-- **pa11y** has no `profile` and defaults `impact_category` to `uncategorized`: pass through; the diagnostic refines impact.
-- **axe-full** carries a rich `profile` (`comprehensive` → `wcag2a…aaa` + `best-practice`) and real `impact_category` (e.g. `screen-reader`).
-- **Capped `--max-pages`** or a thin sitemap → low `pages_tested` → partial coverage. Record the number.
-- A finding on a **core route** (`/core/install.php/*`, `/admin/*`) is likely upstream, not custom; pass it through; the diagnostic does custom-vs-upstream attribution.
+## Step 6: Hand off
 
-## Step 7: Hand off
+Emit the envelope and hand it to the **`drupal-accessibility-diagnostic`** agent (or `../diagnostic.md` inline).
+Include: the suite version, the preflight result, the lane table, the `browser` lane's failed specs, and which
+version notes apply.
 
-Emit the single aggregated envelope. Sanity-check `coverage` first; skipped/capped lanes get surfaced now, never hidden. Then hand to the **`drupal-accessibility-diagnostic`** agent.
-
-## Failure modes: report honestly
+## Failure modes
 
 | Symptom | Likely cause | Do |
 | --- | --- | --- |
-| Site not reachable / no `BASE_URL` | site down, wrong URL | Stop; a11y needs a live site. |
-| No sitemap | sitemap module off | Lanes fall back to a few paths; record thin coverage. |
-| Lane exits non-zero | critical/serious findings **or** an incomplete run | Read the JSON; `summary.status` says which. Findings ≠ failure; `incomplete` ≠ clean. |
-| `summary.pages_errored` > 0 / `status: incomplete` | pages timed out or errored during the crawl | Pass through in `coverage.lanes`; the lane is partial, never a pass. |
-| No `test-suite-findings.json` for a run lane | playwright/deps failed mid-run | Mark the lane skipped with reason. |
-| `utest:axe-watcher` produced nothing | no `AXE_API_KEY` | Expected; record skipped. |
-| `schema_version` major unknown | suite upgraded contract | Refuse that lane; report the version. |
+| Site not reachable / no `BASE_URL` | Site down, wrong URL | Stop; a11y needs a live site |
+| Every a11y lane incomplete | Node TLS trust, missing browsers | Re-run `check-config`; apply its fix |
+| Lane exits non-zero | Findings at gate severities, or incomplete | Read the JSON; `summary.status` says which |
+| `status: incomplete` / `pages_errored` > 0 | Pages timed out or errored | Partial lane; never a pass |
+| No findings file for a lane that ran | Lane INCOMPLETE before writing (sitemap, Playwright install) | Mark `incomplete` with the reason from the lane table or log |
+| File older than the run | Stale report | `fresh: false`; re-run that lane |
+| pa11y failing on AAA criteria (1.4.6 etc.) | `A11Y_PROFILE` not set in the environment | Re-run with the CI-equivalent command |
+| `utest:axe-watcher` produced nothing | No `AXE_API_KEY` | Expected; record skipped |
+| `schema_version` major unknown | Suite contract changed | Refuse that lane; report the version |

@@ -11,6 +11,13 @@
     "a11y/selector-pseudo-class-focus": true,
     "a11y/font-size-is-readable": true,
     "a11y/no-text-align-justify": true,
-    "a11y/content-property-no-static-value": true
+    "a11y/content-property-no-static-value": true,
+    "selector-class-pattern": [
+      "^[a-z][a-z0-9_-]*(__[a-z0-9_-]+)?(--[a-z0-9_-]+)?$",
+      {
+        "resolveNestedSelectors": true,
+        "message": "Expected class selector to be kebab-case, BEM, or a Drupal machine-name class"
+      }
+    ]
   }
 }

@@ -95,6 +95,7 @@ class UTestReportCommands extends DrushCommands {
       'meta-viewport',
       'lint',
       'phpunit',
+      'browser',
     ];
 
     // Only these tests get a link in the shell's "Detailed reports per
@@ -103,14 +104,17 @@ class UTestReportCommands extends DrushCommands {
     // their per-tool surfaces duplicate findings already aggregated in the
     // unified view. Findings still aggregate from every test in $tests
     // above; only the per-tool HTML link is suppressed for key-pages.
-    $linkedTests = ['alfa-full', 'axe-full', 'pa11y', 'reflow', 'meta-viewport', 'lint', 'phpunit'];
+    $linkedTests = ['alfa-full', 'axe-full', 'pa11y', 'reflow', 'meta-viewport', 'lint', 'phpunit', 'browser'];
 
     // Tests whose test-suite-findings.json is the canonical full-coverage
     // artifact for downstream automation (CI gates, accessibility agents).
     // The key-pages
     // a11y variants are intentionally excluded - they're a fast-feedback
     // subset of the full-site runs and would just produce duplicate JSON.
-    $machineReadableTests = ['lint', 'alfa-full', 'axe-full', 'pa11y', 'reflow', 'meta-viewport', 'phpunit'];
+    $machineReadableTests = [
+      'lint', 'alfa-full', 'axe-full', 'pa11y', 'reflow',
+      'meta-viewport', 'phpunit', 'browser',
+    ];
 
     $aggregatedTests = [];
     $rawReports = [];
@@ -119,6 +123,12 @@ class UTestReportCommands extends DrushCommands {
     foreach ($tests as $name) {
       $findingsUri = rtrim($srcBase, '/') . '/' . $name . '/test-suite-findings.json';
       $findingsReal = $fs->realpath($findingsUri);
+      // A utest:all run only reports what it produced; older files are skipped.
+      $since = (int) getenv('UTEST_RUN_STARTED_AT');
+      if ($findingsReal && is_file($findingsReal) && $since > 0 && filemtime($findingsReal) < $since) {
+        $this->logger()->warning("Skipping test-suite-findings.json from an earlier run: $findingsUri");
+        continue;
+      }
       if (!$findingsReal || !is_file($findingsReal)) {
         continue;
       }
@@ -236,6 +246,7 @@ class UTestReportCommands extends DrushCommands {
       'meta-viewport-report.html',
       'lint-report.html',
       'phpunit-report.html',
+      'browser-report.html',
       'index.html',
     ];
     foreach ($candidates as $candidate) {
@@ -266,6 +277,7 @@ class UTestReportCommands extends DrushCommands {
       'pa11y'            => 'pa11y',
       'reflow'           => 'Reflow (WCAG 2.1 SC 1.4.10)',
       'meta-viewport'    => 'Meta-viewport (WCAG 2.0 SC 1.4.4)',
+      'browser'          => 'Browser behavior (Playwright)',
       'lint'             => 'Code quality (lint)',
       'phpunit'          => 'Functional / Regression (PHPUnit)',
     ][$name] ?? $name;

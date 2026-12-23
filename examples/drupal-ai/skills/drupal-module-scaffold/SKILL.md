@@ -2,7 +2,7 @@
 name: drupal-module-scaffold
 description: Scaffold a new Drupal 10/11 custom module from scratch; `.info.yml`, `.module`, `.install`, `.services.yml`, `.routing.yml`, `.permissions.yml`, `src/` service layout, `Plugin/` directories, `tests/` boilerplate, `composer.json`, `README.md`. Follows Drupal + DrupalPractice coding standards from the start, declares D10/D11 compatibility, and uses proper dependency injection (no `\Drupal::service()` in classes). Use when creating a new custom module, consolidating modules under a new name, or starting a module destined for drupal.org.
 metadata:
-  version: "2026.07.06"
+  version: "2026.12.21"
 ---
 
 # Drupal Module Scaffold
@@ -69,12 +69,12 @@ For **writing real tests** (not just the placeholder), use the **`drupal-phpunit
 
 ## Coding-standards checklist (before first commit)
 
-Run against the new module path; all must be clean before merge (your CI, e.g. the `drupal-code-quality-*` skills / `utest:lint`, enforces the same on PR):
+Run against the new module path and make it clean before you hand it over. On a site with the test suite, `drush utest:lint --modules=<name>` and `drush utest:phpunit --modules=<name>` run the same checks (the `drupal-code-quality-*` skills read the lint report). The suite reports lint and PHPUnit as **advisory**, so they won't block a merge on their own; a new module should still start clean.
 
 - `vendor/bin/phpcs --standard=Drupal,DrupalPractice <path>`: zero errors.
 - `vendor/bin/phpstan analyse <path>`: no findings above the project baseline.
 - `vendor/bin/drupal-check <path>`: no deprecated APIs (forward-compat for D10→D11).
-- `vendor/bin/phpunit -c web/core/phpunit.xml.dist <path>`: tests pass.
+- `vendor/bin/phpunit -c web/core/phpunit.xml.dist <path>`: tests pass. Use core's config as is; for Kernel tests pass `SIMPLETEST_DB` in the environment instead of writing a `phpunit.xml` into core (see **`drupal-phpunit-tests`**).
 
 ## Comments & readability
 

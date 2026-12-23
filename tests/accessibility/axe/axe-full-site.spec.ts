@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
+import type { Result } from 'axe-core';
 import { writeFileSync, mkdirSync } from 'fs';
-import { join } from 'path';
-// @ts-ignore — JS module without types
+import { dirname, join, relative, resolve } from 'path';
+import { fileURLToPath } from 'url';
+// @ts-expect-error — JS module without types
 import { fetchSitemapUrls } from '../utils/sitemap.js';
-// @ts-ignore — JS module without types
+// @ts-expect-error — JS module without types
 import { getAccessibilityConfig, getProfileInfo } from '../config/a11y-profiles.js';
-// @ts-ignore — JS module without types
+// @ts-expect-error — JS module without types
 import { writeAxeFindings } from '../utils/findings-emitter.js';
 
 // Free axe-core full-site runner that
@@ -14,6 +16,15 @@ import { writeAxeFindings } from '../utils/findings-emitter.js';
 // open-source axe-core engine via @axe-core/playwright — no API key, no
 // Deque Developer Hub dependency. The paid `axe-watcher` lane stays
 // for sites that want the hosted dashboard / analytics layer.
+
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+// Console output only: repo-relative form of a path so logs stay portable
+// and free of local machine prefixes. The tests keep absolute paths.
+const relPath = (p: string) => {
+  const rel = relative(PROJECT_ROOT, p);
+  return rel.startsWith('..') ? p : `/${rel}`;
+};
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:8888';
 const SITEMAP_URL = process.env.SITEMAP_URL || `${BASE}/sitemap.xml`;
@@ -29,19 +40,35 @@ const axeConfig = getAccessibilityConfig('axe');
 const profileInfo = getProfileInfo();
 const FAIL = new Set<string>(axeConfig.severity || ['serious', 'critical']);
 
+interface ViolationDetail {
+  id: string;
+  description: string;
+  impact: string | undefined;
+  helpUrl: string;
+  nodes: Array<{ target: string; html: string }>;
+}
+
+// Report shape for one axe violation: its nodes as flat selector strings.
+function toViolationDetail(v: Result): ViolationDetail {
+  return {
+    id: v.id,
+    description: v.description,
+    impact: v.impact ?? undefined,
+    helpUrl: v.helpUrl,
+    nodes: v.nodes.map((n) => ({
+      target: Array.isArray(n.target) ? n.target.join(' > ') : String(n.target),
+      html: n.html,
+    })),
+  };
+}
+
 interface PageResult {
   path: string;
   url: string;
   violations: number;
   filteredViolations: number;
   passes: number;
-  details: Array<{
-    id: string;
-    description: string;
-    impact: string | undefined;
-    helpUrl: string;
-    nodes: Array<{ target: string; html: string }>;
-  }>;
+  details: ViolationDetail[];
   timestamp: string;
   error?: string;
 }
@@ -82,16 +109,7 @@ test.describe(`A11y (Playwright + axe full-site) - ${profileInfo.name}`, () => {
           violations: results.violations.length,
           filteredViolations: bad.length,
           passes: results.passes.length,
-          details: bad.map((v) => ({
-            id: v.id,
-            description: v.description,
-            impact: v.impact,
-            helpUrl: v.helpUrl,
-            nodes: v.nodes.map((n) => ({
-              target: Array.isArray(n.target) ? n.target.join(' > ') : String(n.target),
-              html: n.html,
-            })),
-          })),
+          details: bad.map(toViolationDetail),
           timestamp: new Date().toISOString(),
         });
 
@@ -136,14 +154,14 @@ test.describe(`A11y (Playwright + axe full-site) - ${profileInfo.name}`, () => {
           totalPasses: pageResults.reduce((s, r) => s + r.passes, 0),
         },
       }, null, 2));
-      console.log(`axe-full-report.json written: ${dumpPath}`);
+      console.log(`axe-full-report.json written: ${relPath(dumpPath)}`);
     } catch (err) {
       console.warn(`Could not write axe-full-report.json: ${(err as Error).message}`);
     }
 
     try {
       const findingsPath = writeAxeFindings(pageResults, axeConfig, profileInfo, OUTPUT_DIR, 'axe-full');
-      console.log(`test-suite-findings.json written: ${findingsPath}`);
+      console.log(`test-suite-findings.json written: ${relPath(findingsPath)}`);
     } catch (err) {
       console.warn(`Could not write test-suite-findings.json: ${(err as Error).message}`);
     }

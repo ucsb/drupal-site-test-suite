@@ -27,7 +27,7 @@ report does **not** certify a site as accessible or compliant - see
 
 ```text
 drupal-ai/
-├── skills/      - 11 Drupal skills (each a folder with a SKILL.md)
+├── skills/      - 11 Drupal skills + the shared cms-fix-reference (each a folder with a SKILL.md)
 ├── agents/      - 3 read-only / specialist subagents
 └── prompts/     - 3 end-to-end workflow prompts (slash commands)
 ```
@@ -47,6 +47,7 @@ drupal-ai/
 | `drupal-hook-update-n` | Writes `hook_update_N` / `hook_post_update_NAME` update functions + paired update-path tests |
 | `drupal-config-management` | The config sync workflow (export/import), config_split, config_ignore, drift diagnosis |
 | `drupal-secrets-management` | Handling API keys/tokens via the Key module without committing secrets |
+| `cms-fix-reference` | Shared reference the audit and remediation skills load: finding format, severity and gating, WCAG tiers, code ownership, fix patterns, remediation safety. **Dependency** of the four audit/remediation skills; it runs nothing on its own. |
 
 ### Agents (`agents/`)
 
@@ -67,7 +68,9 @@ drupal-ai/
 ## How discovery works (and why naming matters)
 
 - **Claude Code** supports nested folders, so each skill stays a self-contained
-  folder with its `adapters/`, `reference/`, etc.
+  folder with its `adapters/`, `information/`, etc. The finding format,
+  severity levels and fix guidance the audit and remediation skills share live
+  once in `cms-fix-reference`; copy it with them.
 - **GitHub Copilot** discovers content **only at the top level** of its
   `skills/`, `agents/`, and `prompts/` folders and does **not** recurse into
   category subfolders. That's why everything is grouped by the `drupal-` **name
@@ -91,7 +94,7 @@ SRC="$(pwd)"   # run from examples/drupal-ai
 mkdir -p ~/.claude/skills ~/.claude/agents ~/.claude/commands
 
 # Skills (nested folders are fine for Claude Code)
-cp -R "$SRC"/skills/drupal-* ~/.claude/skills/
+cp -R "$SRC"/skills/drupal-* "$SRC"/skills/cms-fix-reference ~/.claude/skills/
 
 # Agents (include a11y if you use the accessibility skills)
 cp "$SRC"/agents/*.agent.md ~/.claude/agents/
@@ -104,7 +107,7 @@ cp "$SRC"/prompts/*.prompt.md ~/.claude/commands/
 
 ```bash
 mkdir -p .claude/skills .claude/agents .claude/commands
-cp -R "$SRC"/skills/drupal-* .claude/skills/
+cp -R "$SRC"/skills/drupal-* "$SRC"/skills/cms-fix-reference .claude/skills/
 cp    "$SRC"/agents/*.agent.md .claude/agents/
 cp    "$SRC"/prompts/*.prompt.md .claude/commands/
 ```
@@ -132,7 +135,7 @@ SRC="$(pwd)"   # run from examples/drupal-ai
 
 mkdir -p ~/.copilot/skills ~/.copilot/agents ~/.copilot/prompts
 
-cp -R "$SRC"/skills/drupal-* ~/.copilot/skills/
+cp -R "$SRC"/skills/drupal-* "$SRC"/skills/cms-fix-reference ~/.copilot/skills/
 cp    "$SRC"/agents/*.agent.md ~/.copilot/agents/
 cp    "$SRC"/prompts/*.prompt.md ~/.copilot/prompts/
 ```
@@ -144,7 +147,7 @@ under your repo's `.github/` so Copilot picks them up org-wide:
 mkdir -p .github/agents .github/prompts .github/skills
 cp    "$SRC"/agents/*.agent.md .github/agents/
 cp    "$SRC"/prompts/*.prompt.md .github/prompts/
-cp -R "$SRC"/skills/drupal-* .github/skills/
+cp -R "$SRC"/skills/drupal-* "$SRC"/skills/cms-fix-reference .github/skills/
 ```
 
 Copilot references:
@@ -222,6 +225,9 @@ The audit skills are flexible about input and pick automatically:
 These are a point-in-time **copy** of the Drupal skills, agents, and prompts that
 ship with this repo. They have no install step beyond the `cp` commands above and
 no dependency on any external CLI or private tooling. To update, re-copy the
-`drupal-*` items (plus `a11y.agent.md`) from this folder into your AI tool's
-skills/agents/prompts directories. Edit the copies in your tool folders for
+`drupal-*` items (plus `cms-fix-reference` and `a11y.agent.md`) from this folder
+into your AI tool's skills/agents/prompts directories. Copying never deletes:
+when updating from the copy that shipped with suite 1.2.0, remove the old
+`reference/` folder inside each `drupal-*-audit` and `drupal-*-remediation`
+skill; that content now lives in `cms-fix-reference`. Edit the copies in your tool folders for
 site-local tweaks; the versions here stay as the clean baseline.
